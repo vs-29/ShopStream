@@ -11,7 +11,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-
+import org.springframework.web.bind.annotation.RequestParam;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -31,8 +31,8 @@ public class ProductController {
     }
 
     @GetMapping("/api/products")
-    public List<ProductResponse> list() {
-        return products.findByHiddenFalseOrderByName().stream()
+    public List<ProductResponse> list(@RequestParam(defaultValue = "")String search){
+        return products.findByHiddenFalseAndNameContainingIgnoreCaseOrderByName(search).stream()
                 .map(p -> new ProductResponse(p.getId(), p.getName(), p.getUnitSize(), p.getPrice()))
                 .toList();
     }

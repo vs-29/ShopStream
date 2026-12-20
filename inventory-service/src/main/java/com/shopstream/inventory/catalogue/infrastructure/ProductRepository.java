@@ -7,5 +7,5 @@ import org.springframework.data.jpa.repository.JpaRepository;
 
 public interface ProductRepository extends JpaRepository<Product, UUID> {
 
-    List<Product> findByHiddenFalseOrderByName();
+    List<Product> findByHiddenFalseAndNameContainingIgnoreCaseOrderByName(String name);
 }
