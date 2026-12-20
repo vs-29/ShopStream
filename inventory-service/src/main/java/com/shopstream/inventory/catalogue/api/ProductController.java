@@ -12,6 +12,11 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
+
 @RestController
 public class ProductController {
 
@@ -32,14 +37,19 @@ public class ProductController {
 
     @PostMapping("/api/products")
     @ResponseStatus(HttpStatus.CREATED)
-    public ProductResponse add(@RequestBody NewProductRequest request) {
+    public ProductResponse add(@Valid  @RequestBody NewProductRequest request) {
         Product p = productService.add(request.sku(), request.name(), request.categoryId(),
                 request.unitSize(), request.price(), request.imageUrl());
         return new ProductResponse(p.getId(), p.getName(), p.getUnitSize(), p.getPrice());
     }
 
-    public record NewProductRequest(String sku, String name, Long categoryId,
-                                    String unitSize, long price, String imageUrl) {
+    public record NewProductRequest(
+            @NotBlank String sku,
+            @NotBlank String name,
+            @NotNull Long categoryId,
+            @NotBlank String unitSize,
+            @Positive long price,
+            String imageUrl) {
     }
 
     public record ProductResponse(UUID id, String name, String unitSize, long price) {
