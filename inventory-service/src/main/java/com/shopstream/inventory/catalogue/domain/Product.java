@@ -79,4 +79,12 @@ public class Product {
     public void hide() {
         this.hidden = true;
     }
+
+    public void edit(String name, Long categoryId, String unitSize, long price, String imageUrl) {
+        this.name = name;
+        this.categoryId = categoryId;
+        this.unitSize = unitSize;
+        this.price = price;
+        this.imageUrl = imageUrl;
+    }
 }

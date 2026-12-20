@@ -31,4 +31,12 @@ public class ProductService {
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
         product.hide();
     }
+
+    @Transactional
+    public Product edit(UUID id, String name, Long categoryId, String unitSize, long price, String imageUrl) {
+        Product product = products.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+        product.edit(name, categoryId, unitSize, price, imageUrl);
+        return product;
+    }
 }

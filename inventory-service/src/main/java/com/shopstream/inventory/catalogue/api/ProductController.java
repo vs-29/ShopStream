@@ -17,6 +17,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
 
 @RestController
 public class ProductController {
@@ -48,6 +49,21 @@ public class ProductController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void hide(@PathVariable UUID id) {
         productService.hide(id);
+    }
+
+    @PutMapping("/api/products/{id}")
+    public ProductResponse edit(@PathVariable UUID id, @Valid @RequestBody EditProductRequest request) {
+        Product p = productService.edit(id, request.name(), request.categoryId(),
+                request.unitSize(), request.price(), request.imageUrl());
+        return new ProductResponse(p.getId(), p.getName(), p.getUnitSize(), p.getPrice());
+    }
+
+    public record EditProductRequest(
+            @NotBlank String name,
+            @NotNull Long categoryId,
+            @NotBlank String unitSize,
+            @Positive long price,
+            String imageUrl) {
     }
     public record NewProductRequest(
             @NotBlank String sku,
