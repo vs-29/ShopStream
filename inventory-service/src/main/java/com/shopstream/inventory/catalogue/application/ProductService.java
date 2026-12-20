@@ -5,6 +5,9 @@ import com.shopstream.inventory.catalogue.infrastructure.ProductRepository;
 import java.time.Instant;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class ProductService {
@@ -20,5 +23,12 @@ public class ProductService {
                        String unitSize, long price, String imageUrl) {
         Product product = new Product(sku, name, categoryId, unitSize, price, imageUrl, Instant.now());
         return products.save(product);
+    }
+
+    @Transactional
+    public void hide(UUID id) {
+        Product product = products.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found"));
+        product.hide();
     }
 }

@@ -75,4 +75,8 @@ public class Product {
     public Instant getCreatedAt() {
         return createdAt;
     }
+
+    public void hide() {
+        this.hidden = true;
+    }
 }
