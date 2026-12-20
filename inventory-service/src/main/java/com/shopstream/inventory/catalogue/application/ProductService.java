@@ -1,0 +1,24 @@
+package com.shopstream.inventory.catalogue.application;
+
+import com.shopstream.inventory.catalogue.domain.Product;
+import com.shopstream.inventory.catalogue.infrastructure.ProductRepository;
+import java.time.Instant;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class ProductService {
+
+    private final ProductRepository products;
+
+    public ProductService(ProductRepository products) {
+        this.products = products;
+    }
+
+    @Transactional
+    public Product add(String sku, String name, Long categoryId,
+                       String unitSize, long price, String imageUrl) {
+        Product product = new Product(sku, name, categoryId, unitSize, price, imageUrl, Instant.now());
+        return products.save(product);
+    }
+}
