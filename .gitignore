@@ -1,0 +1,15 @@
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Build output
+target/
+node_modules/
+dist/
+
+# Local secrets
+.env
+
+# Logs
+*.log

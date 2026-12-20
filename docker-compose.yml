@@ -1,0 +1,24 @@
+# Local infrastructure for ShopStream. Start it with: docker compose up -d
+name: shopstream
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: shopstream
+      # Local development default only. Set POSTGRES_PASSWORD to override it.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-shopstream}
+    ports:
+      - "127.0.0.1:5432:5432" # your laptop : inside the container
+    volumes:
+      - postgres-data:/var/lib/postgresql/data # keeps data when the container is removed
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro # runs once, on an empty volume
+    healthcheck:
+      # -h 127.0.0.1 skips the temporary server that runs while init.sql executes
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U shopstream -d delivery_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:
