@@ -15,7 +15,6 @@ import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -123,7 +122,6 @@ class OrderApiTests {
     // ---- YOUR TURN: delete the @Disabled lines once OrderService.place handles repeats ----
 
     @Test
-    @Disabled("Waiting for the repeat handling in OrderService.place")
     void theSameTapTwiceCreatesOneOrder() throws Exception {
         String token = newCustomer();
         String first = orderId(send("/api/orders", token, "same-key", order(2)));
@@ -133,7 +131,6 @@ class OrderApiTests {
     }
 
     @Test
-    @Disabled("Waiting for the repeat handling in OrderService.place")
     void theSameKeyWithADifferentOrderGets422() throws Exception {
         String token = newCustomer();
         send("/api/orders", token, "same-key", order(2)).andExpect(status().isAccepted());
@@ -141,7 +138,6 @@ class OrderApiTests {
     }
 
     @Test
-    @Disabled("Waiting for the repeat handling in OrderService.place")
     void tenTapsAtTheSameMomentCreateOneOrder() throws Exception {
         String token = newCustomer();
         Callable<Integer> tap = () -> send("/api/orders", token, "same-key", order(2))
