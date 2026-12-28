@@ -40,12 +40,14 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(rules -> rules
-                        // lets Spring send its own error answers, such as 404
-                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
+                        // ERROR lets Spring send its own error answers, such as 404. ASYNC is Spring finishing
+                        // a live line (/api/orders/stream) that was already checked when it was opened.
+                        .dispatcherTypeMatchers(DispatcherType.ERROR, DispatcherType.ASYNC).permitAll()
                         .requestMatchers("/actuator/health").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/auth/signup", "/api/auth/login").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/orders").hasRole("CUSTOMER")
                         .requestMatchers(HttpMethod.GET, "/api/orders/mine").hasRole("CUSTOMER")
+                        .requestMatchers(HttpMethod.GET, "/api/orders/stream").hasAnyRole("CUSTOMER", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/orders/{id}").hasAnyRole("CUSTOMER", "ADMIN")
                         .anyRequest().hasRole("ADMIN"))
                 .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()))

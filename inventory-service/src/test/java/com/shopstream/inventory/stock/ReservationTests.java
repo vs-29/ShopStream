@@ -32,7 +32,6 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -217,10 +216,9 @@ class ReservationTests {
         assertEquals(1, left(milk));
     }
 
-    // ---- YOUR TURN: delete these three @Disabled lines when P5 part 2 is done ----
+    // ---- putting stock back (P5) ----
 
     @Test
-    @Disabled("P5 part 2")
     void whenThePaymentFailsTheItemsGoBackOnTheShelf() {
         UUID milk = product(10);
         UUID bread = product(4);
@@ -235,7 +233,6 @@ class ReservationTests {
     }
 
     @Test
-    @Disabled("P5 part 2")
     void twoCancelEventsForOneOrderPutTheItemsBackOnce() {
         UUID milk = product(10);
         UUID orderId = UUID.randomUUID();
@@ -249,7 +246,6 @@ class ReservationTests {
     }
 
     @Test
-    @Disabled("P5 part 2")
     void puttingBackAlsoTriesAgainWhenSomeoneElseChangesTheStock() throws Exception {
         UUID milk = product(100);
         List<String> cancels = new ArrayList<>();
