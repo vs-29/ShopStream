@@ -2,14 +2,13 @@ package com.shopstream.order.ordering.api;
 
 import com.shopstream.order.ordering.application.NewOrder;
 import com.shopstream.order.ordering.application.OrderService;
-import com.shopstream.order.ordering.domain.CancelReason;
-import com.shopstream.order.ordering.domain.Order;
-import com.shopstream.order.ordering.domain.OrderStatus;
 import jakarta.validation.Valid;
-import java.time.Instant;
+import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -20,14 +19,19 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @RestController
 public class OrderController {
 
     private final OrderService orderService;
+    private final LiveOrders liveOrders;
+    private final Clock clock;
 
-    public OrderController(OrderService orderService) {
+    public OrderController(OrderService orderService, LiveOrders liveOrders, Clock clock) {
         this.orderService = orderService;
+        this.liveOrders = liveOrders;
+        this.clock = clock;
     }
 
     // The customer id comes from the token, never from the request body, so nobody can order as someone else.
@@ -39,36 +43,37 @@ public class OrderController {
         if (requestKey.isBlank() || requestKey.length() > 100) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Idempotency-Key must be 1 to 100 characters");
         }
-        return toResponse(orderService.place(userId(token), requestKey, request));
+        return OrderResponse.of(orderService.place(userId(token), requestKey, request));
     }
 
     @GetMapping("/api/orders/mine")
     public List<OrderResponse> mine(@AuthenticationPrincipal Jwt token) {
-        return orderService.mine(userId(token)).stream().map(this::toResponse).toList();
+        return orderService.mine(userId(token)).stream().map(OrderResponse::of).toList();
+    }
+
+    // Only admins get here, see SecurityConfig.
+    @GetMapping("/api/orders")
+    public List<OrderResponse> newest() {
+        return orderService.newest().stream().map(OrderResponse::of).toList();
+    }
+
+    /** This answer never ends: the line stays open, and every change to an order is one more message on it. */
+    @GetMapping(path = "/api/orders/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter stream(@AuthenticationPrincipal Jwt token) {
+        Duration tokenLeft = Duration.between(clock.instant(), token.getExpiresAt());
+        return liveOrders.open(userId(token), isAdmin(token), tokenLeft);
     }
 
     @GetMapping("/api/orders/{id}")
     public OrderResponse get(@AuthenticationPrincipal Jwt token, @PathVariable UUID id) {
-        boolean admin = "ADMIN".equals(token.getClaimAsString("role"));
-        return toResponse(orderService.get(id, userId(token), admin));
+        return OrderResponse.of(orderService.get(id, userId(token), isAdmin(token)));
+    }
+
+    private boolean isAdmin(Jwt token) {
+        return "ADMIN".equals(token.getClaimAsString("role"));
     }
 
     private UUID userId(Jwt token) {
         return UUID.fromString(token.getSubject());
-    }
-
-    private OrderResponse toResponse(Order o) {
-        List<ItemResponse> items = o.getItems().stream()
-                .map(i -> new ItemResponse(i.getProductId(), i.getName(), i.getQuantity(), i.getUnitPrice()))
-                .toList();
-        return new OrderResponse(o.getId(), o.getOrderNumber(), o.getStatus(), o.getCancelReason(),
-                o.getDeliveryAddress(), items, o.getTotal(), o.getCreatedAt());
-    }
-
-    public record OrderResponse(UUID id, Long orderNumber, OrderStatus status, CancelReason cancelReason,
-                                String deliveryAddress, List<ItemResponse> items, long total, Instant createdAt) {
-    }
-
-    public record ItemResponse(UUID productId, String name, int quantity, long unitPrice) {
     }
 }

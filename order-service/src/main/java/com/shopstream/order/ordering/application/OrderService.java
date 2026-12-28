@@ -18,6 +18,8 @@ import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.data.domain.Limit;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -35,14 +37,16 @@ public class OrderService {
     private final IdempotencyKeyRepository keys;
     private final RequestHasher hasher;
     private final OutboxWriter outbox;
+    private final ApplicationEventPublisher events;
     private final Clock clock;
 
     public OrderService(OrderRepository orders, IdempotencyKeyRepository keys, RequestHasher hasher,
-                        OutboxWriter outbox, Clock clock) {
+                        OutboxWriter outbox, ApplicationEventPublisher events, Clock clock) {
         this.orders = orders;
         this.keys = keys;
         this.hasher = hasher;
         this.outbox = outbox;
+        this.events = events;
         this.clock = clock;
     }
 
@@ -86,6 +90,8 @@ public class OrderService {
         //   Why save it here, in the same transaction, and not send it to Kafka from here?
         outbox.add(OrderPlaced.TYPE, order.getId(), toEvent(order));
 
+        // for the live orders page, see LiveOrders
+        events.publishEvent(new OrderChanged(order));
         return order;
     }
 
@@ -117,6 +123,7 @@ public class OrderService {
             return;
         }
         order.moveTo(OrderStatus.CONFIRMED);
+        events.publishEvent(new OrderChanged(order));
         log.info("Order {} is paid and confirmed", order.getId());
     }
 
@@ -136,6 +143,7 @@ public class OrderService {
     private void cancel(Order order, CancelReason reason) {
         String previousStatus = order.getStatus().name();
         order.cancel(reason);
+        events.publishEvent(new OrderChanged(order));
         outbox.add(OrderCancelled.TYPE, order.getId(),
                 new OrderCancelled(order.getId(), reason.name(), previousStatus));
     }
@@ -143,6 +151,12 @@ public class OrderService {
     @Transactional(readOnly = true)
     public List<Order> mine(UUID customerId) {
         return orders.findByCustomerIdOrderByCreatedAtDesc(customerId);
+    }
+
+    /** For admins: the 50 newest orders of all customers. */
+    @Transactional(readOnly = true)
+    public List<Order> newest() {
+        return orders.findByIdInOrderByCreatedAtDesc(orders.findNewestIds(Limit.of(50)));
     }
 
     /** A customer may open only their own order. An admin may open any order. */

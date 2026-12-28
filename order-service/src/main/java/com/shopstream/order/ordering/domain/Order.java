@@ -110,6 +110,10 @@ public class Order {
         return createdAt;
     }
 
+    public Long getVersion() {
+        return version;
+    }
+
     public List<OrderItem> getItems() {
         return items;
     }
