@@ -1,5 +1,6 @@
 package com.shopstream.order.ordering.application;
 
+import com.shopstream.order.ordering.domain.IdempotencyKey;
 import com.shopstream.order.ordering.domain.Order;
 import com.shopstream.order.ordering.domain.OrderItem;
 import com.shopstream.order.ordering.infrastructure.IdempotencyKeyRepository;
@@ -32,12 +33,21 @@ public class OrderService {
 
     @Transactional
     public Order place(UUID customerId, String requestKey, NewOrder request) {
-        // YOUR TURN, part 1: has this customer already used this requestKey?
+        // part 1: has this customer already used this requestKey?
         //   - Make the request's fingerprint with hasher.hash(request).
         //   - Look in keys with findById(new IdempotencyKey.Key(customerId, requestKey)).
         //   - Found, same fingerprint: return the order it points to. Do not create a new one.
         //   - Found, different fingerprint: refuse with 422 (HttpStatus.UNPROCESSABLE_CONTENT).
         //   - Not found: carry on below.
+        String hash = hasher.hash(request);
+        var used = keys.findById(new IdempotencyKey.Key(customerId, requestKey));
+        if (used.isPresent()) {
+            if (!used.get().getRequestHash().equals(hash)) {
+                throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT,
+                        "This key was used for a different order");
+            }
+            return orders.findById(used.get().getOrderId()).orElseThrow();
+        }
 
         long differentProducts = request.lines().stream().map(NewOrder.Line::productId).distinct().count();
         if (differentProducts < request.lines().size()) {
@@ -50,9 +60,9 @@ public class OrderService {
         Order order = orders.save(new Order(orders.nextOrderNumber(), customerId, MAIN_STORE,
                 request.deliveryAddress(), items, clock.instant()));
 
-        // YOUR TURN, part 2: save a new IdempotencyKey that points to this order.
+        //part 2: save a new IdempotencyKey that points to this order.
         //   Why here, inside the same @Transactional method, and not after it?
-
+        keys.save(new IdempotencyKey(customerId, requestKey, hash,order.getId(), clock.instant()));
         return order;
     }
 
