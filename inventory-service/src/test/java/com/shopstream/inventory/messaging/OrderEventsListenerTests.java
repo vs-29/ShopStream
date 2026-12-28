@@ -10,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import com.shopstream.events.EventEnvelope;
 import com.shopstream.events.OrderPlaced;
 import com.shopstream.events.Topics;
+import com.shopstream.inventory.stock.application.ReservationService;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -22,6 +23,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -51,6 +53,10 @@ class OrderEventsListenerTests {
     // the real handler, but Mockito counts the calls
     @MockitoSpyBean
     OrderPlacedHandler handler;
+
+    // these tests are only about messages, so the stock work is switched off. ReservationTests checks that.
+    @MockitoBean
+    ReservationService reservations;
 
     @Test
     void anOrderPlacedEventReachesInventory() {

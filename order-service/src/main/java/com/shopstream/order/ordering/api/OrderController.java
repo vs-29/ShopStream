@@ -2,6 +2,7 @@ package com.shopstream.order.ordering.api;
 
 import com.shopstream.order.ordering.application.NewOrder;
 import com.shopstream.order.ordering.application.OrderService;
+import com.shopstream.order.ordering.domain.CancelReason;
 import com.shopstream.order.ordering.domain.Order;
 import com.shopstream.order.ordering.domain.OrderStatus;
 import jakarta.validation.Valid;
@@ -60,12 +61,12 @@ public class OrderController {
         List<ItemResponse> items = o.getItems().stream()
                 .map(i -> new ItemResponse(i.getProductId(), i.getName(), i.getQuantity(), i.getUnitPrice()))
                 .toList();
-        return new OrderResponse(o.getId(), o.getOrderNumber(), o.getStatus(), o.getDeliveryAddress(),
-                items, o.getTotal(), o.getCreatedAt());
+        return new OrderResponse(o.getId(), o.getOrderNumber(), o.getStatus(), o.getCancelReason(),
+                o.getDeliveryAddress(), items, o.getTotal(), o.getCreatedAt());
     }
 
-    public record OrderResponse(UUID id, Long orderNumber, OrderStatus status, String deliveryAddress,
-                                List<ItemResponse> items, long total, Instant createdAt) {
+    public record OrderResponse(UUID id, Long orderNumber, OrderStatus status, CancelReason cancelReason,
+                                String deliveryAddress, List<ItemResponse> items, long total, Instant createdAt) {
     }
 
     public record ItemResponse(UUID productId, String name, int quantity, long unitPrice) {
