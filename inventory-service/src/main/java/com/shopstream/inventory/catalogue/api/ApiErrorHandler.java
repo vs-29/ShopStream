@@ -8,6 +8,7 @@ import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 
 @RestControllerAdvice
 public class ApiErrorHandler {
@@ -28,5 +29,12 @@ public class ApiErrorHandler {
     public ProblemDetail clash(DataIntegrityViolationException ex) {
         return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
                 "This clashes with existing data, for example a duplicate sku, or a category, product or store that does not exist");
+    }
+
+    /** An admin changed the stock at the same moment as an order did. The admin can simply try again. */
+    @ExceptionHandler(OptimisticLockingFailureException.class)
+    public ProblemDetail changedMeanwhile(OptimisticLockingFailureException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
+                "Someone else changed this at the same moment. Please try again");
     }
 }

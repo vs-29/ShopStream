@@ -28,6 +28,10 @@ public class Order {
     @Enumerated(EnumType.STRING)
     private OrderStatus status;
 
+    // empty unless the order is cancelled
+    @Enumerated(EnumType.STRING)
+    private CancelReason cancelReason;
+
     private long total;
     private Instant createdAt;
 
@@ -65,6 +69,11 @@ public class Order {
         this.status = next;
     }
 
+    public void cancel(CancelReason reason) {
+        moveTo(OrderStatus.CANCELLED);
+        this.cancelReason = reason;
+    }
+
     public UUID getId() {
         return id;
     }
@@ -87,6 +96,10 @@ public class Order {
 
     public OrderStatus getStatus() {
         return status;
+    }
+
+    public CancelReason getCancelReason() {
+        return cancelReason;
     }
 
     public long getTotal() {

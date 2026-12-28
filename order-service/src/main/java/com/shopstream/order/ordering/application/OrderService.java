@@ -1,15 +1,20 @@
 package com.shopstream.order.ordering.application;
 
 import com.shopstream.events.OrderPlaced;
+import com.shopstream.events.StockRejected;
 import com.shopstream.order.messaging.OutboxWriter;
+import com.shopstream.order.ordering.domain.CancelReason;
 import com.shopstream.order.ordering.domain.IdempotencyKey;
 import com.shopstream.order.ordering.domain.Order;
 import com.shopstream.order.ordering.domain.OrderItem;
+import com.shopstream.order.ordering.domain.OrderStatus;
 import com.shopstream.order.ordering.infrastructure.IdempotencyKeyRepository;
 import com.shopstream.order.ordering.infrastructure.OrderRepository;
 import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,6 +22,8 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class OrderService {
+
+    private static final Logger log = LoggerFactory.getLogger(OrderService.class);
 
     // Release 1 has one store, the one Inventory seeds
     private static final Long MAIN_STORE = 1L;
@@ -84,6 +91,18 @@ public class OrderService {
                 .map(i -> new OrderPlaced.Line(i.getProductId(), i.getQuantity(), i.getUnitPrice()))
                 .toList();
         return new OrderPlaced(order.getId(), order.getCustomerId(), order.getStoreId(), lines, order.getTotal());
+    }
+
+    /** Inventory could not reserve the stock, so the order ends here. Nothing was taken and nothing was paid. */
+    @Transactional
+    public void stockRejected(StockRejected event) {
+        Order order = orders.findById(event.orderId()).orElseThrow();
+        if (order.getStatus() != OrderStatus.PLACED) {
+            log.info("Order {} is already {}, so the stock answer changes nothing", order.getId(), order.getStatus());
+            return;
+        }
+        order.cancel(CancelReason.valueOf(event.reason().name()));
+        log.info("Order {} cancelled: {} for product {}", order.getId(), event.reason(), event.productId());
     }
 
     @Transactional(readOnly = true)

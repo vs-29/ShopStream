@@ -9,13 +9,15 @@ import org.springframework.kafka.config.TopicBuilder;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
+import org.springframework.resilience.annotation.EnableResilientMethods;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.util.backoff.ExponentialBackOff;
 import tools.jackson.core.JacksonException;
 
-/** Topics, and what to do when a message fails. */
+/** Topics, and what to do when a message fails. @EnableResilientMethods switches on @Retryable. */
 @Configuration
 @EnableScheduling
+@EnableResilientMethods
 public class KafkaConfig {
 
     // The Order service owns this topic. We declare it too, so it does not matter which service starts first.
@@ -27,6 +29,12 @@ public class KafkaConfig {
     @Bean
     NewTopic orderEventsDeadLetters() {
         return TopicBuilder.name(Topics.ORDER_EVENTS_DLT).partitions(Topics.PARTITIONS).replicas(1).build();
+    }
+
+    // our own topic: StockReserved and StockRejected
+    @Bean
+    NewTopic inventoryEvents() {
+        return TopicBuilder.name(Topics.INVENTORY_EVENTS).partitions(Topics.PARTITIONS).replicas(1).build();
     }
 
     /** Try again after about 1, 2 and 4 seconds. Still failing: move the message to the dead-letter topic. */

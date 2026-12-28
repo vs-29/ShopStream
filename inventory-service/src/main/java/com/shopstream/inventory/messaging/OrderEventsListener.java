@@ -6,7 +6,9 @@ import com.shopstream.events.Topics;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.resilience.annotation.Retryable;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
@@ -30,6 +32,10 @@ public class OrderEventsListener {
         this.orderPlaced = orderPlaced;
         this.json = json;
     }
+
+    // ---- P4, YOUR TURN, part 2: try again when another order changed the same stock first ----
+
+     @Retryable(includes = OptimisticLockingFailureException.class, maxRetries = 3, delay = 50, jitter = 150)
 
     @KafkaListener(topics = Topics.ORDER_EVENTS, groupId = GROUP)
     @Transactional
