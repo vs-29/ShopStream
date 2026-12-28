@@ -39,8 +39,14 @@ public class ProductController {
                             @RequestParam(required = false) Long minPrice,
                             @RequestParam(required = false) Long maxPrice,
                             @RequestParam(defaultValue = "0") int page){
+        Sort order = switch (sort) {
+            case "price" -> Sort.by("price");
+            case "price_desc" -> Sort.by("price").descending();
+            case "newest" -> Sort.by("createdAt").descending();
+            default -> Sort.by("name");
+        };
         Page<Product> result = products.search(search, categoryId, minPrice, maxPrice,
-                PageRequest.of(page, 20, Sort.by("name")));
+                PageRequest.of(page, 20, order));
         List<ProductResponse> items = result.getContent().stream()
                 .map(p -> new ProductResponse(p.getId(), p.getName(), p.getUnitSize(), p.getPrice()))
                 .toList();
