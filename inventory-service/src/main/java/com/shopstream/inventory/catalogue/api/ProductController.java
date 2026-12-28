@@ -38,7 +38,8 @@ public class ProductController {
                             @RequestParam(required = false) Long categoryId,
                             @RequestParam(required = false) Long minPrice,
                             @RequestParam(required = false) Long maxPrice,
-                            @RequestParam(defaultValue = "0") int page){
+                            @RequestParam(defaultValue = "name") String sort,
+                            @RequestParam(defaultValue = "0") int page) {
         Sort order = switch (sort) {
             case "price" -> Sort.by("price");
             case "price_desc" -> Sort.by("price").descending();
