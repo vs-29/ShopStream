@@ -35,9 +35,12 @@ public class ProductController {
 
     @GetMapping("/api/products")
     public ProductPage list(@RequestParam(defaultValue = "") String search,
-                            @RequestParam(defaultValue = "0") int page) {
-        Page<Product> result = products.findByHiddenFalseAndNameContainingIgnoreCase(
-                search, PageRequest.of(page, 20, Sort.by("name")));
+                            @RequestParam(required = false) Long categoryId,
+                            @RequestParam(required = false) Long minPrice,
+                            @RequestParam(required = false) Long maxPrice,
+                            @RequestParam(defaultValue = "0") int page){
+        Page<Product> result = products.search(search, categoryId, minPrice, maxPrice,
+                PageRequest.of(page, 20, Sort.by("name")));
         List<ProductResponse> items = result.getContent().stream()
                 .map(p -> new ProductResponse(p.getId(), p.getName(), p.getUnitSize(), p.getPrice()))
                 .toList();
