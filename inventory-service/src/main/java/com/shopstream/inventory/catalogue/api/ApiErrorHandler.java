@@ -7,6 +7,7 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.dao.DataIntegrityViolationException;
 
 @RestControllerAdvice
 public class ApiErrorHandler {
@@ -21,5 +22,11 @@ public class ApiErrorHandler {
                 HttpStatus.BAD_REQUEST, "Some fields are not valid");
         problem.setProperty("errors", errors);
         return problem;
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ProblemDetail clash(DataIntegrityViolationException ex) {
+        return ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
+                "This clashes with existing data, for example a duplicate sku, or a category, product or store that does not exist");
     }
 }
