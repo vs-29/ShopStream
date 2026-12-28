@@ -1,5 +1,7 @@
 package com.shopstream.inventory.catalogue.api;
 
+import java.io.Serializable;
+import org.springframework.cache.annotation.Cacheable;
 import com.shopstream.inventory.catalogue.infrastructure.CategoryRepository;
 import java.util.List;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -14,6 +16,7 @@ public class CategoryController {
         this.categories = categories;
     }
 
+    @Cacheable("categories")
     @GetMapping("/api/categories")
     public List<CategoryResponse> list() {
         return categories.findAllByOrderBySortOrder().stream()
@@ -21,6 +24,6 @@ public class CategoryController {
                 .toList();
     }
 
-    public record CategoryResponse(Long id, String name) {
+    public record CategoryResponse(Long id, String name) implements Serializable {
     }
 }
