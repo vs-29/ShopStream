@@ -1,5 +1,7 @@
 package com.shopstream.order.ordering.application;
 
+import com.shopstream.events.OrderPlaced;
+import com.shopstream.order.messaging.OutboxWriter;
 import com.shopstream.order.ordering.domain.IdempotencyKey;
 import com.shopstream.order.ordering.domain.Order;
 import com.shopstream.order.ordering.domain.OrderItem;
@@ -22,12 +24,15 @@ public class OrderService {
     private final OrderRepository orders;
     private final IdempotencyKeyRepository keys;
     private final RequestHasher hasher;
+    private final OutboxWriter outbox;
     private final Clock clock;
 
-    public OrderService(OrderRepository orders, IdempotencyKeyRepository keys, RequestHasher hasher, Clock clock) {
+    public OrderService(OrderRepository orders, IdempotencyKeyRepository keys, RequestHasher hasher,
+                        OutboxWriter outbox, Clock clock) {
         this.orders = orders;
         this.keys = keys;
         this.hasher = hasher;
+        this.outbox = outbox;
         this.clock = clock;
     }
 
@@ -63,7 +68,22 @@ public class OrderService {
         //part 2: save a new IdempotencyKey that points to this order.
         //   Why here, inside the same @Transactional method, and not after it?
         keys.save(new IdempotencyKey(customerId, requestKey, hash,order.getId(), clock.instant()));
+
+        // YOUR TURN, part 1: put an OrderPlaced event in the outbox.
+        //   - Call outbox.add(eventType, aggregateId, payload).
+        //   - The type is OrderPlaced.TYPE, the aggregateId is the order's id,
+        //     and toEvent(order) below builds the payload.
+        //   Why save it here, in the same transaction, and not send it to Kafka from here?
+        outbox.add(OrderPlaced.TYPE, order.getId(), toEvent(order));
+
         return order;
+    }
+
+    private OrderPlaced toEvent(Order order) {
+        List<OrderPlaced.Line> lines = order.getItems().stream()
+                .map(i -> new OrderPlaced.Line(i.getProductId(), i.getQuantity(), i.getUnitPrice()))
+                .toList();
+        return new OrderPlaced(order.getId(), order.getCustomerId(), order.getStoreId(), lines, order.getTotal());
     }
 
     @Transactional(readOnly = true)

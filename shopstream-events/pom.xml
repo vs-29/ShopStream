@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.shopstream</groupId>
+        <artifactId>shopstream</artifactId>
+        <version>0.0.1-SNAPSHOT</version>
+    </parent>
+
+    <!-- Only the messages the services send each other. No entities, no Spring. -->
+    <artifactId>shopstream-events</artifactId>
+</project>
