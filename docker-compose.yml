@@ -1,5 +1,20 @@
-# Local infrastructure for ShopStream. Start it with: docker compose up -d
+# Only PostgreSQL, Redis and Kafka, for running the services yourself:  docker compose up -d
+# The whole shop in containers, page on http://localhost:8080:         docker compose --profile shop up -d --build
 name: shopstream
+
+# Settings that all our Java services share. The secrets come from .env when a container starts.
+x-service-settings: &service-settings
+  DB_PASSWORD: ${POSTGRES_PASSWORD:-shopstream}
+  JWT_SECRET: ${JWT_SECRET:-}
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+
+x-service: &service
+  profiles: [shop] # starts only with --profile shop
+  depends_on:
+    postgres:
+      condition: service_healthy
+    kafka:
+      condition: service_healthy
 
 services:
   postgres:
@@ -29,6 +44,89 @@ services:
     image: apache/kafka:4.4.0
     ports:
       - "127.0.0.1:9092:9092"
+    environment:
+      # Kafka tells each caller where to find it, and "localhost" inside a container means that container itself.
+      # So there are two doors: 9092 for programs on your laptop, 19092 for our containers.
+      KAFKA_LISTENERS: LAPTOP://:9092,CONTAINERS://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: LAPTOP://localhost:9092,CONTAINERS://kafka:19092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: LAPTOP:PLAINTEXT,CONTAINERS:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: CONTAINERS
+      # The rest are the image's own defaults. It drops them all as soon as we set one ourselves.
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+
+  order-service:
+    <<: *service
+    image: ghcr.io/vs-29/shopstream-order-service:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      args:
+        SERVICE: order-service
+    environment:
+      <<: *service-settings
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/orders_db
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8081/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  inventory-service:
+    <<: *service
+    image: ghcr.io/vs-29/shopstream-inventory-service:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      args:
+        SERVICE: inventory-service
+    environment:
+      <<: *service-settings
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/inventory_db
+      SPRING_DATA_REDIS_HOST: redis
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8082/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  payment-service:
+    <<: *service
+    image: ghcr.io/vs-29/shopstream-payment-service:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      args:
+        SERVICE: payment-service
+    environment:
+      <<: *service-settings
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/payment_db
+      GATEWAY_DECLINE_PERCENT: ${GATEWAY_DECLINE_PERCENT:-0}
+      GATEWAY_DELAY: ${GATEWAY_DELAY:-0s}
+      GATEWAY_DOWN: ${GATEWAY_DOWN:-false}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8083/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  web:
+    profiles: [shop]
+    image: ghcr.io/vs-29/shopstream-web:${IMAGE_TAG:-latest}
+    build: ./web
+    ports:
+      - "127.0.0.1:8080:8080" # the only way in: the page passes calls on to the services
 
 volumes:
   postgres-data:

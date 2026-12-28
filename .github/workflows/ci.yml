@@ -35,3 +35,41 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run build
+
+  # On a pull request: only check that every image can be built. Nothing is uploaded.
+  images:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [order-service, inventory-service, payment-service, web]
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose build ${{ matrix.service }}
+
+  # On main, after all tests pass: build the images and upload them to GitHub's registry, ghcr.io.
+  publish:
+    if: github.event_name == 'push'
+    needs: [build, web]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write # this job only
+    strategy:
+      matrix:
+        service: [order-service, inventory-service, payment-service, web]
+    env:
+      SERVICE: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Log in to ghcr.io
+        run: echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }} # GitHub makes a new one for every run
+      # Each image gets two names: the commit it was built from, and "latest"
+      - run: |
+          for tag in "$GITHUB_SHA" latest; do
+            export IMAGE_TAG="$tag"
+            docker compose build "$SERVICE"
+            docker compose push "$SERVICE"
+          done
