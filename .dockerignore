@@ -1,0 +1,10 @@
+# What Docker may see when it builds a Java service: nothing, except the lines that start with "!".
+# This way .env can never slip into an image.
+*
+!.mvn
+!mvnw
+!pom.xml
+!shopstream-events
+!*-service
+**/target
+**/.env*
