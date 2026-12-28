@@ -18,6 +18,9 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Positive;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 
 @RestController
 public class ProductController {
@@ -31,10 +34,17 @@ public class ProductController {
     }
 
     @GetMapping("/api/products")
-    public List<ProductResponse> list(@RequestParam(defaultValue = "")String search){
-        return products.findByHiddenFalseAndNameContainingIgnoreCaseOrderByName(search).stream()
+    public ProductPage list(@RequestParam(defaultValue = "") String search,
+                            @RequestParam(defaultValue = "0") int page) {
+        Page<Product> result = products.findByHiddenFalseAndNameContainingIgnoreCase(
+                search, PageRequest.of(page, 20, Sort.by("name")));
+        List<ProductResponse> items = result.getContent().stream()
                 .map(p -> new ProductResponse(p.getId(), p.getName(), p.getUnitSize(), p.getPrice()))
                 .toList();
+        return new ProductPage(items, page, result.getTotalPages(), result.getTotalElements());
+    }
+
+    public record ProductPage(List<ProductResponse> items, int page, int totalPages, long totalItems) {
     }
 
     @PostMapping("/api/products")
