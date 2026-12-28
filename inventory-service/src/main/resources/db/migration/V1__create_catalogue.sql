@@ -1,0 +1,17 @@
+CREATE TABLE categories (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name VARCHAR(100) NOT NULL UNIQUE,
+    sort_order INT NOT NULL
+);
+
+CREATE TABLE products (
+    id UUID PRIMARY KEY,
+    sku VARCHAR(50) NOT NULL UNIQUE,
+    name VARCHAR(200) NOT NULL,
+    category_id BIGINT NOT NULL REFERENCES categories (id),
+    unit_size VARCHAR(50) NOT NULL,
+    price BIGINT NOT NULL CHECK (price > 0),
+    image_url VARCHAR(500),
+    hidden BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
