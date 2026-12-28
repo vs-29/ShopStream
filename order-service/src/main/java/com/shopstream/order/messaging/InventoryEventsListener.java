@@ -47,7 +47,7 @@ public class InventoryEventsListener {
             }
             switch (event.eventType()) {
                 case StockRejected.TYPE -> orders.stockRejected(json.treeToValue(event.payload(), StockRejected.class));
-                // the order stays PLACED until it is paid. Payment comes in P5.
+                // the order stays PLACED until it is paid, see PaymentEventsListener
                 case StockReserved.TYPE -> log.info("Stock is reserved for order {}", event.aggregateId());
                 default -> log.debug("Nothing to do for {}", event.eventType());
             }

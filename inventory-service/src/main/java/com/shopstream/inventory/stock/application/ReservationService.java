@@ -62,8 +62,7 @@ public class ReservationService {
             }
         }
 
-        // ---- P4, YOUR TURN, part 1: check every item first, and only then take them ----
-
+        // check every item first, and only then take them
          for (OrderPlaced.Line line : order.lines()) {
              if (available(line, catalogue, shelf)<line.qty()) {
                  reject(order, line, Reason.OUT_OF_STOCK, catalogue, shelf);
@@ -82,6 +81,30 @@ public class ReservationService {
                 new StockReservation(order.orderId(), order.storeId(), lines, clock.instant()));
         outbox.add(StockReserved.TYPE, order.orderId(),
                 new StockReserved(order.orderId(), reservation.getId(), order.totalAmount()));
+    }
+
+    /** The order was cancelled: put its items back on the shelf, exactly once. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void release(UUID orderId) {
+        StockReservation reservation = reservations.findByOrderId(orderId).orElse(null);
+        if (reservation == null) {
+            return; // the order was cancelled because nothing could be reserved, so there is nothing to put back
+        }
+
+        List<UUID> productIds = reservation.getLines().stream().map(StockReservation.Line::productId).toList();
+        Map<UUID, StoreStock> shelf = new HashMap<>();
+        stocks.findByStoreIdAndProductIdInOrderByProductId(reservation.getStoreId(), productIds)
+                .forEach(s -> shelf.put(s.getProductId(), s));
+
+        // ---- P5, YOUR TURN, part 2: put the items back, but only once ---
+
+         if (reservation.getStatus() != StockReservation.Status.RESERVED) {
+             return;
+         }
+         for (StockReservation.Line line : reservation.getLines()) {
+             shelf.get(line.productId()).change(line.quantity());
+         }
+         reservation.markReleased();
     }
 
     /** How many we can sell. A product that is hidden, or was never stocked here, counts as 0. */

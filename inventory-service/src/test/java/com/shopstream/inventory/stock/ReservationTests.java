@@ -9,6 +9,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 
 import com.shopstream.events.EventEnvelope;
+import com.shopstream.events.OrderCancelled;
 import com.shopstream.events.OrderPlaced;
 import com.shopstream.events.StockRejected;
 import com.shopstream.events.StockReserved;
@@ -18,6 +19,7 @@ import com.shopstream.inventory.messaging.OrderPlacedHandler;
 import com.shopstream.inventory.messaging.OutboxEvent;
 import com.shopstream.inventory.messaging.OutboxRepository;
 import com.shopstream.inventory.stock.application.StockService;
+import com.shopstream.inventory.stock.domain.StockReservation;
 import com.shopstream.inventory.stock.domain.StoreStock;
 import com.shopstream.inventory.stock.infrastructure.StockReservationRepository;
 import com.shopstream.inventory.stock.infrastructure.StoreStockRepository;
@@ -101,10 +103,7 @@ class ReservationTests {
         assertTrue(reservations.findByOrderId(orderId).isEmpty());
     }
 
-    // ---- YOUR TURN: delete these four @Disabled lines when P4 part 1 is done ----
-
     @Test
-    @Disabled("P4 part 1")
     void whenEverythingIsThereAllItemsAreReserved() {
         UUID milk = product(10);
         UUID bread = product(4);
@@ -119,7 +118,6 @@ class ReservationTests {
     }
 
     @Test
-    @Disabled("P4 part 1")
     void ifOneItemIsShortNothingIsTaken() {
         UUID milk = product(10);
         UUID bread = product(1);
@@ -136,7 +134,6 @@ class ReservationTests {
     }
 
     @Test
-    @Disabled("P4 part 1")
     void aProductWeDoNotSellIsRejected() {
         UUID hidden = product(10);
         productService.hide(hidden);
@@ -153,7 +150,6 @@ class ReservationTests {
 
     /** 100 orders want 1 each, and we have 10. Ten threads work at once, so they really do get in each other's way. */
     @Test
-    @Disabled("P4 part 1")
     void aHundredOrdersForTheLastTenNeverOversell() throws Exception {
         UUID milk = product(10);
         List<UUID> orderIds = new ArrayList<>();
@@ -179,10 +175,7 @@ class ReservationTests {
         assertEquals(90, orderIds.stream().filter(id -> answer(id).eventType().equals(StockRejected.TYPE)).count());
     }
 
-    // ---- YOUR TURN: delete these two @Disabled lines when P4 part 2 is done ----
-
     @Test
-    @Disabled("P4 part 2")
     void whenSomeoneElseChangesTheStockFirstWeTryAgainWithFreshStock() {
         UUID milk = product(10);
         UUID orderId = UUID.randomUUID();
@@ -196,7 +189,6 @@ class ReservationTests {
     }
 
     @Test
-    @Disabled("P4 part 2")
     void afterThreeTriesWeGiveTheEventBackToKafkaAndDoNotSayOutOfStock() {
         UUID milk = product(10);
         UUID orderId = UUID.randomUUID();
@@ -212,6 +204,76 @@ class ReservationTests {
         listener.onEvent(message);
         assertEquals(StockReserved.TYPE, answer(orderId).eventType());
         assertEquals(5, left(milk));
+    }
+
+    @Test
+    void cancellingAnOrderThatReservedNothingChangesNothing() {
+        UUID milk = product(1);
+        UUID orderId = UUID.randomUUID();
+        listener.onEvent(orderPlaced(orderId, line(milk, 2)));
+
+        listener.onEvent(orderCancelled(orderId, "OUT_OF_STOCK"));
+
+        assertEquals(1, left(milk));
+    }
+
+    // ---- YOUR TURN: delete these three @Disabled lines when P5 part 2 is done ----
+
+    @Test
+    @Disabled("P5 part 2")
+    void whenThePaymentFailsTheItemsGoBackOnTheShelf() {
+        UUID milk = product(10);
+        UUID bread = product(4);
+        UUID orderId = UUID.randomUUID();
+        listener.onEvent(orderPlaced(orderId, line(milk, 2), line(bread, 4)));
+
+        listener.onEvent(orderCancelled(orderId, "PAYMENT_FAILED"));
+
+        assertEquals(10, left(milk));
+        assertEquals(4, left(bread));
+        assertEquals(StockReservation.Status.RELEASED, reservations.findByOrderId(orderId).orElseThrow().getStatus());
+    }
+
+    @Test
+    @Disabled("P5 part 2")
+    void twoCancelEventsForOneOrderPutTheItemsBackOnce() {
+        UUID milk = product(10);
+        UUID orderId = UUID.randomUUID();
+        listener.onEvent(orderPlaced(orderId, line(milk, 2)));
+
+        // two different events, so processed_events does not stop the second one
+        listener.onEvent(orderCancelled(orderId, "PAYMENT_FAILED"));
+        listener.onEvent(orderCancelled(orderId, "PAYMENT_FAILED"));
+
+        assertEquals(10, left(milk)); // and not 12
+    }
+
+    @Test
+    @Disabled("P5 part 2")
+    void puttingBackAlsoTriesAgainWhenSomeoneElseChangesTheStock() throws Exception {
+        UUID milk = product(100);
+        List<String> cancels = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            UUID orderId = UUID.randomUUID();
+            listener.onEvent(orderPlaced(orderId, line(milk, 2)));
+            cancels.add(orderCancelled(orderId, "PAYMENT_FAILED"));
+        }
+        assertEquals(60, left(milk));
+
+        try (var threads = Executors.newFixedThreadPool(5)) {
+            List<Callable<Void>> work = new ArrayList<>();
+            for (String message : cancels) {
+                work.add(() -> {
+                    deliverLikeKafka(message);
+                    return null;
+                });
+            }
+            for (Future<Void> done : threads.invokeAll(work)) {
+                done.get();
+            }
+        }
+
+        assertEquals(100, left(milk));
     }
 
     // ---- helpers ----
@@ -262,6 +324,11 @@ class ReservationTests {
         var order = new OrderPlaced(orderId, UUID.randomUUID(), STORE, List.of(lines), total);
         return json.writeValueAsString(new EventEnvelope<>(UUID.randomUUID(), OrderPlaced.TYPE, 1,
                 Instant.now(), "test", orderId, order));
+    }
+
+    private String orderCancelled(UUID orderId, String reason) {
+        return json.writeValueAsString(new EventEnvelope<>(UUID.randomUUID(), OrderCancelled.TYPE, 1,
+                Instant.now(), "test", orderId, new OrderCancelled(orderId, reason, "PLACED")));
     }
 
     private List<EventEnvelope<JsonNode>> answers(UUID orderId) {

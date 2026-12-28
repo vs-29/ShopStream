@@ -34,6 +34,17 @@ public class KafkaConfig {
         return TopicBuilder.name(Topics.INVENTORY_EVENTS_DLT).partitions(Topics.PARTITIONS).replicas(1).build();
     }
 
+    // and the same for the Payment service
+    @Bean
+    NewTopic paymentEvents() {
+        return TopicBuilder.name(Topics.PAYMENT_EVENTS).partitions(Topics.PARTITIONS).replicas(1).build();
+    }
+
+    @Bean
+    NewTopic paymentEventsDeadLetters() {
+        return TopicBuilder.name(Topics.PAYMENT_EVENTS_DLT).partitions(Topics.PARTITIONS).replicas(1).build();
+    }
+
     /** Same as in Inventory: try again after about 1, 2 and 4 seconds, then move it to the dead-letter topic. */
     @Bean
     DefaultErrorHandler errorHandler(KafkaTemplate<String, String> kafka) {

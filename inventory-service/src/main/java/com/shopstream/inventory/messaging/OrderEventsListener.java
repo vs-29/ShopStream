@@ -1,8 +1,10 @@
 package com.shopstream.inventory.messaging;
 
 import com.shopstream.events.EventEnvelope;
+import com.shopstream.events.OrderCancelled;
 import com.shopstream.events.OrderPlaced;
 import com.shopstream.events.Topics;
+import com.shopstream.inventory.stock.application.ReservationService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -25,18 +27,19 @@ public class OrderEventsListener {
 
     private final ProcessedEvents processed;
     private final OrderPlacedHandler orderPlaced;
+    private final ReservationService reservations;
     private final JsonMapper json;
 
-    public OrderEventsListener(ProcessedEvents processed, OrderPlacedHandler orderPlaced, JsonMapper json) {
+    public OrderEventsListener(ProcessedEvents processed, OrderPlacedHandler orderPlaced,
+                               ReservationService reservations, JsonMapper json) {
         this.processed = processed;
         this.orderPlaced = orderPlaced;
+        this.reservations = reservations;
         this.json = json;
     }
 
-    // ---- P4, YOUR TURN, part 2: try again when another order changed the same stock first ----
-
-     @Retryable(includes = OptimisticLockingFailureException.class, maxRetries = 3, delay = 50, jitter = 150)
-
+    // Try again when another order changed the same stock first. 2 retries after the first try: 3 tries in total.
+    @Retryable(includes = OptimisticLockingFailureException.class, maxRetries = 2, delay = 50, jitter = 150)
     @KafkaListener(topics = Topics.ORDER_EVENTS, groupId = GROUP)
     @Transactional
     public void onEvent(String message) {
@@ -55,9 +58,10 @@ public class OrderEventsListener {
                 return;
             }
 
-            // later phases add more event types to this topic; we ignore the ones we do not need
-            if (OrderPlaced.TYPE.equals(event.eventType())) {
-                orderPlaced.handle(json.treeToValue(event.payload(), OrderPlaced.class));
+            switch (event.eventType()) {
+                case OrderPlaced.TYPE -> orderPlaced.handle(json.treeToValue(event.payload(), OrderPlaced.class));
+                case OrderCancelled.TYPE -> reservations.release(event.aggregateId());
+                default -> log.debug("Nothing to do for {}", event.eventType());
             }
         } finally {
             MDC.remove("correlationId");
