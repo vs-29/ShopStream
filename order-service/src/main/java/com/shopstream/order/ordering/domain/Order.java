@@ -1,0 +1,103 @@
+package com.shopstream.order.ordering.domain;
+
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.Table;
+import jakarta.persistence.Version;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+@Entity
+@Table(name = "orders")
+public class Order {
+
+    @Id
+    private UUID id;
+
+    private Long orderNumber;
+    private UUID customerId;
+    private Long storeId;
+    private String deliveryAddress;
+
+    @Enumerated(EnumType.STRING)
+    private OrderStatus status;
+
+    private long total;
+    private Instant createdAt;
+
+    // one order has many items; saving the order saves its items too
+    @OneToMany(cascade = CascadeType.ALL)
+    @JoinColumn(name = "order_id", nullable = false)
+    private List<OrderItem> items;
+
+    @Version
+    private Long version;
+
+    // for Hibernate
+    protected Order() {
+    }
+
+    // for us
+    public Order(Long orderNumber, UUID customerId, Long storeId, String deliveryAddress,
+                 List<OrderItem> items, Instant createdAt) {
+        this.id = UUID.randomUUID();
+        this.orderNumber = orderNumber;
+        this.customerId = customerId;
+        this.storeId = storeId;
+        this.deliveryAddress = deliveryAddress;
+        this.items = items;
+        this.total = items.stream().mapToLong(i -> i.getUnitPrice() * i.getQuantity()).sum();
+        this.status = OrderStatus.PLACED;
+        this.createdAt = createdAt;
+    }
+
+    /** The only way to change the status, so no order can skip a step. */
+    public void moveTo(OrderStatus next) {
+        if (!status.canMoveTo(next)) {
+            throw new IllegalStateException("An order cannot go from " + status + " to " + next);
+        }
+        this.status = next;
+    }
+
+    public UUID getId() {
+        return id;
+    }
+
+    public Long getOrderNumber() {
+        return orderNumber;
+    }
+
+    public UUID getCustomerId() {
+        return customerId;
+    }
+
+    public Long getStoreId() {
+        return storeId;
+    }
+
+    public String getDeliveryAddress() {
+        return deliveryAddress;
+    }
+
+    public OrderStatus getStatus() {
+        return status;
+    }
+
+    public long getTotal() {
+        return total;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public List<OrderItem> getItems() {
+        return items;
+    }
+}
