@@ -1,1 +1,264 @@
 # ShopStream
+
+[![CI](https://github.com/vs-29/ShopStream/actions/workflows/ci.yml/badge.svg)](https://github.com/vs-29/ShopStream/actions/workflows/ci.yml)
+
+ShopStream is the backend of a quick-commerce shop, with a small live web page. Three Spring Boot services take an order, reserve its stock and collect the payment. They never call each other: they talk through Kafka events.
+
+The project focuses on what goes wrong in a system like this: two customers want the last item, a message arrives twice, Kafka is down, or the payment gateway never answers.
+
+**Built with:** Java 21, Spring Boot 4.2, Spring Security (JWT), Hibernate/JPA, Flyway, Kafka, PostgreSQL, Redis, Resilience4j, React, TypeScript, Docker, Testcontainers, GitHub Actions
+
+## Features in Release 1
+
+- **Accounts:** customers sign up and log in. There are two roles, customer and admin.
+- **Catalogue:** search, filter, sort and page through products. Admins add, edit and hide them.
+- **Stock:** admins adjust stock and list what is running low.
+- **Orders:** placing an order is safe to repeat, so a double tap creates one order.
+- **Stock reservation:** an order gets all of its items or none, and stock is never oversold.
+- **Payment:** a simulated gateway that can decline, answer slowly or be down.
+- **Live orders page:** customers watch their own orders change, and admins see everyone's newest orders.
+- **Docker:** one command starts the whole shop.
+
+## Architecture
+
+```mermaid
+flowchart TB
+    page["Web page<br/>React, served by nginx"]
+
+    order["Order service<br/>accounts, orders, live updates"]
+    inventory["Inventory service<br/>catalogue, stock, reservations"]
+    payment["Payment service<br/>payments, simulated gateway"]
+
+    orders_db[("orders_db")]
+    inventory_db[("inventory_db")]
+    redis[("Redis<br/>categories")]
+    payment_db[("payment_db")]
+
+    kafka{{"Kafka: order.events, inventory.events, payment.events"}}
+
+    page -- "REST and live updates" --> order
+    page -- "REST" --> inventory
+
+    order --> orders_db
+    inventory --> inventory_db
+    inventory --> redis
+    payment --> payment_db
+
+    order <-- "events" --> kafka
+    inventory <-- "events" --> kafka
+    payment <-- "events" --> kafka
+```
+
+Each service owns its database, and no service reads another one's tables. Locally, the three databases share one PostgreSQL server.
+
+### What happens to an order
+
+```mermaid
+sequenceDiagram
+    actor C as Customer
+    participant O as Order
+    participant K as Kafka
+    participant I as Inventory
+    participant P as Payment
+
+    C->>O: POST /api/orders
+    O-->>C: 202 Accepted, status PLACED
+    O->>K: OrderPlaced
+    K->>I: OrderPlaced
+    alt Not enough stock, or the price changed
+        I->>K: StockRejected
+        K->>O: StockRejected
+        O-->>C: live update: CANCELLED
+    else Every item is reserved
+        I->>K: StockReserved
+        K->>P: StockReserved
+        alt Payment works
+            P->>K: PaymentCompleted
+            K->>O: PaymentCompleted
+            O-->>C: live update: CONFIRMED
+        else Payment fails
+            P->>K: PaymentFailed
+            K->>O: PaymentFailed
+            O-->>C: live update: CANCELLED
+            O->>K: OrderCancelled
+            K->>I: OrderCancelled
+            Note over I: puts the stock back
+        end
+    end
+```
+
+This is a **saga**: no transaction spans the three databases. Each service commits its own step, and a later failure is undone by another step, such as putting the stock back.
+
+| Topic | Events | Read by |
+| --- | --- | --- |
+| `order.events` | `OrderPlaced`, `OrderCancelled` | Inventory |
+| `inventory.events` | `StockReserved`, `StockRejected` | Order, Payment |
+| `payment.events` | `PaymentCompleted`, `PaymentFailed` | Order |
+
+## Design decisions
+
+### No lost events: transactional outbox
+
+Saving an order and sending an event to Kafka are two separate systems, so a crash between them could lose the event. Instead, the event is saved in an `outbox` table in the same transaction as the order. A relay checks that table twice a second and sends what is waiting. If Kafka is down, orders are still accepted and their events wait.
+
+A PostgreSQL advisory lock lets only one copy of a service relay at a time, which keeps events in order.
+
+**The cost:** up to about half a second of extra delay per step, and an event can be sent twice.
+
+### No double work: idempotent consumers
+
+Kafka may deliver an event more than once. Each consumer writes the event's id to a `processed_events` table in the same transaction as its work, so a repeat is skipped. If the work fails, the id is rolled back too, and the retry is not mistaken for a repeat.
+
+The same idea protects the other edges:
+
+- **Placing an order** needs an `Idempotency-Key` header. The same key with the same order returns the first order. The same key with a different order gets a 422.
+- **Paying** uses the order id as the gateway's payment key, so a retry after a crash or timeout cannot charge twice.
+
+### No overselling: optimistic locking
+
+Every stock row has a version number. When two orders change the same row at once, the second one fails and tries again with fresh stock, up to three times in total. After that, the event goes back to Kafka's own retry. A database check that stock can never drop below zero is the last safety net.
+
+Optimistic locking suits a shop where most orders touch different products, because nobody waits for a lock. For one very popular product it means more retries.
+
+A test sends 100 orders for the last 10 items and checks that stock is never oversold.
+
+### Events for one order stay in order
+
+The order id is the Kafka message key, so all events about one order on a topic go to the same partition. Three partitions let a service handle up to three orders at the same moment.
+
+### A payment gateway that cannot be trusted
+
+- Each call has a 2-second timeout and up to three tries.
+- A circuit breaker stops calling when at least half of the recent calls failed, and tests the gateway again after 30 seconds.
+- No answer does not mean no charge. The order is cancelled, the payment is marked `VOIDING`, and a job keeps asking the gateway to cancel it until that works.
+
+### Cache only what is safe to be stale
+
+Redis holds only the category list, for 10 minutes. Prices and stock always come from PostgreSQL, because an old price or stock count would mislead a customer. If Redis is down, the service reads from the database instead.
+
+The order also carries the price the customer saw. If the price has changed since, the order is rejected with `PRICE_CHANGED` and nothing is charged.
+
+### Live updates: Server-Sent Events
+
+Updates only flow from the server to the browser, so SSE is enough and simpler than WebSockets. Messages can arrive out of order, so each one carries the order's version and the page ignores older ones. When the connection drops, the page reconnects and loads the orders again.
+
+### Security
+
+- The Order service signs a JWT that is valid for 60 minutes. Every service checks it by itself.
+- Passwords are hashed with BCrypt. Sign-up can only create customers.
+- The customer id always comes from the token, never from the request body.
+- Secrets come from the environment. Containers run as a non-root user.
+
+### When something fails
+
+| Failure | What happens |
+| --- | --- |
+| Kafka is down | Orders are accepted, and events wait in the outbox |
+| Redis is down | Categories come from PostgreSQL |
+| A service is down | Its events wait in Kafka until it is back |
+| A message keeps failing | It is tried four times, then moved to a dead-letter topic (`*.DLT`) |
+| The gateway is down or too slow | The order is cancelled, the stock goes back, and any charge is cancelled later |
+| The live connection drops | The page reconnects and catches up |
+
+To follow one order through the logs of all three services, search for its correlation id. The Order service returns it in the `X-Correlation-Id` header.
+
+## Run it
+
+You need Docker. Copy the example settings and fill in `JWT_SECRET` (at least 32 characters), `ADMIN_EMAIL` and `ADMIN_PASSWORD`:
+
+```shell
+cp .env.example .env
+```
+
+Start everything. The first build takes a few minutes:
+
+```shell
+docker compose --profile shop up -d --build
+```
+
+A new shop is empty. This adds one product with 10 in stock:
+
+```shell
+docker compose exec postgres psql -U shopstream -d inventory_db -c "WITH p AS (INSERT INTO products (id, sku, name, category_id, unit_size, price) VALUES (gen_random_uuid(), 'MILK-1L', 'Milk', 2, '1 l', 6000) RETURNING id) INSERT INTO store_stock (store_id, product_id, available_qty) SELECT 1, id, 10 FROM p"
+```
+
+Open http://localhost:8080, sign up and place an order. Prices are stored in paise, so 6000 is ₹60.
+
+Stop it and keep the data:
+
+```shell
+docker compose --profile shop stop
+```
+
+To see orders fail, set `GATEWAY_DECLINE_PERCENT=100` or `GATEWAY_DOWN=true` in `.env` and run the start command again.
+
+### For development
+
+This needs Java 21 and Node 22. Start only PostgreSQL, Redis and Kafka, then run each service and the page in its own terminal. Stop the containers' version of the shop first, because both use the same database and Kafka.
+
+```shell
+docker compose up -d
+./mvnw install -DskipTests
+./mvnw -pl order-service spring-boot:run
+./mvnw -pl inventory-service spring-boot:run
+./mvnw -pl payment-service spring-boot:run
+```
+
+```shell
+cd web
+npm ci
+npm run dev
+```
+
+The page is then on http://localhost:5173. On Windows, use `.\mvnw.cmd` instead of `./mvnw`.
+
+## API
+
+| Service | Endpoint | Who |
+| --- | --- | --- |
+| Order, 8081 | `POST /api/auth/signup`, `POST /api/auth/login` | Anyone |
+| | `POST /api/orders`, `GET /api/orders/mine` | Customer |
+| | `GET /api/orders/{id}` | The order's customer, admin |
+| | `GET /api/orders/stream` (live updates) | Customer, admin |
+| | `GET /api/orders` (the 50 newest) | Admin |
+| Inventory, 8082 | `GET /api/categories`, `GET /api/products` | Anyone |
+| | `POST /api/products`, `PUT /api/products/{id}`, `POST /api/products/{id}/hide` | Admin |
+| | `GET /api/stock`, `GET /api/stock/low`, `POST /api/stock/adjust` | Admin |
+| Payment, 8083 | `GET /api/payments/{orderId}` | Admin |
+
+These ports are open when you run the services yourself. In the Docker version, only the page's port 8080 is open, and it passes on the calls that the page needs. Errors use the Problem Details format (RFC 9457).
+
+## Tests
+
+```shell
+./mvnw verify
+```
+
+The tests start real PostgreSQL and Kafka containers with Testcontainers, so Docker must be running. They cover the hard cases: 100 orders for the last 10 items, the same tap ten times at once, repeated events, a gateway that answers too late, and stock that is put back exactly once.
+
+GitHub Actions runs the tests on every pull request and checks that all images build. On `main`, it also publishes the images to GitHub's container registry.
+
+## Project structure
+
+| Folder | What is in it |
+| --- | --- |
+| `order-service`, `inventory-service`, `payment-service` | The three services, each with its own Flyway migrations |
+| `shopstream-events` | The event classes and topic names that the services share |
+| `web` | The React page and its nginx settings |
+| `infra` | The script that creates the databases |
+
+## Known limits
+
+- An order whose stock or payment answer never comes stays `PLACED`. There is no timeout yet.
+- Each copy of the Order service only updates the browsers connected to it, so live updates need one copy for now.
+- Kafka runs as a single broker without a volume, which is fine for a laptop but not for production.
+- The product list does not show how many are in stock.
+
+## What is next
+
+- **In progress:** riders and the delivery steps, from packing to delivered.
+- **Planned:** a full customer app, several stores, a live map and ratings.
+
+## License
+
+[MIT](LICENSE)
