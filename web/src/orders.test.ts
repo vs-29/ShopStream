@@ -8,6 +8,8 @@ const order = (id: string, orderNumber: number, version: number, status: Order['
   status,
   cancelReason: null,
   deliveryAddress: 'MG Road, Pune',
+  riderName: null,
+  riderPhone: null,
   items: [],
   total: 6000,
   createdAt: '2026-12-29T10:00:00Z',

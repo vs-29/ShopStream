@@ -1,11 +1,10 @@
-// Keeps a line open to the Order service and calls again whenever it drops.
+// Keeps a line open to a service and calls again whenever it drops.
 // The browser has EventSource for this, but it cannot send our login token in a header, so we read the line ourselves.
-import type { Order } from './orders';
-
 type Listener = {
-  /** The line is open. Load the orders now: anything that changed while we were away is in there. */
+  /** The line is open. Load everything now: anything that changed while we were away is in there. */
   onConnected: () => Promise<void>;
-  onOrder: (order: Order) => void;
+  /** Something happened. For an order, data is the whole order. */
+  onMessage: (data: string) => void;
   onDropped: () => void;
   onLoggedOut: () => void;
 };
@@ -14,8 +13,8 @@ type Listener = {
 const SILENCE_MS = 25_000;
 const LONGEST_WAIT_MS = 10_000;
 
-/** Starts listening. Call the function it returns to stop. */
-export function followOrders(token: string, listener: Listener): () => void {
+/** Starts listening to a stream, such as /api/orders/stream. Call the function it returns to stop. */
+export function follow(path: string, token: string, listener: Listener): () => void {
   let stopped = false;
   let line = new AbortController();
 
@@ -25,12 +24,12 @@ export function followOrders(token: string, listener: Listener): () => void {
       line = new AbortController();
       let silence = setTimeout(() => line.abort(), SILENCE_MS);
       try {
-        const answer = await fetch('/api/orders/stream', {
+        const answer = await fetch(path, {
           headers: { Authorization: `Bearer ${token}` },
           signal: line.signal,
         });
         if (answer.status === 401) {
-          if (!stopped) listener.onLoggedOut(); // the token is only valid for 60 minutes
+          if (!stopped) listener.onLoggedOut(); // the token is only valid for 60 minutes, or 12 hours for a rider
           return;
         }
         if (!answer.ok || !answer.body) throw new Error(`The line did not open (${answer.status})`);
@@ -51,8 +50,8 @@ export function followOrders(token: string, listener: Listener): () => void {
             if (name === 'connected') {
               await listener.onConnected();
               wait = 1000;
-            } else if (name === 'order' && !stopped) {
-              listener.onOrder(JSON.parse(data));
+            } else if (name && !stopped) {
+              listener.onMessage(data);
             }
           }
         }

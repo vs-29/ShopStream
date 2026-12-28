@@ -1,26 +1,36 @@
 import { useEffect, useState } from 'react';
-import { readOrders, type Login } from './api';
-import { followOrders } from './live';
+import { readOrders, type AssignedRider, type Login } from './api';
+import { AdminActions } from './AdminActions';
+import { Header, type LineState } from './Header';
+import { follow } from './live';
 import { merge, type Order } from './orders';
 import { OrderCard } from './OrderCard';
 import { PlaceOrder } from './PlaceOrder';
+import { RidersPanel, useRiders } from './RidersPanel';
 
 type Props = { login: Login; onLogOut: () => void; onLoggedOut: () => void };
 
 export function OrdersPage({ login, onLogOut, onLoggedOut }: Props) {
   const [orders, setOrders] = useState<Order[]>([]);
-  const [line, setLine] = useState<'connecting' | 'live' | 'dropped'>('connecting');
+  const [line, setLine] = useState<LineState>('connecting');
+  const isAdmin = login.role === 'ADMIN';
+  const riders = useRiders(isAdmin ? login.token : null);
+
+  // The rider's name from Delivery's answer. We show it until the Order service has heard it through Kafka too.
+  const [justAssigned, setJustAssigned] = useState<Record<string, AssignedRider>>({});
+
+  const show = (order: Order) => setOrders((shown) => merge(shown, [order]));
 
   // Runs once when the page opens. The function it returns runs when the page closes.
   useEffect(
     () =>
-      followOrders(login.token, {
+      follow('/api/orders/stream', login.token, {
         onConnected: async () => {
           const all = await readOrders(login);
           setOrders((shown) => merge(shown, all));
           setLine('live');
         },
-        onOrder: (order) => setOrders((shown) => merge(shown, [order])),
+        onMessage: (data) => show(JSON.parse(data)),
         onDropped: () => setLine('dropped'),
         onLoggedOut,
       }),
@@ -29,39 +39,37 @@ export function OrdersPage({ login, onLogOut, onLoggedOut }: Props) {
 
   return (
     <>
-      <header>
-        <h1>ShopStream</h1>
-        <span className={`line ${line}`} role="status">
-          {line === 'live' ? 'Live' : line === 'connecting' ? 'Connecting…' : 'Reconnecting…'}
-        </span>
-        <span className="who">
-          {login.name}
-          {login.role === 'ADMIN' && ' (sees all orders)'}
-        </span>
-        <button type="button" onClick={onLogOut}>
-          Log out
-        </button>
-      </header>
-
-      {line === 'dropped' && (
-        <p className="banner" role="alert">
-          The live connection dropped, so the orders below may be out of date. Trying again…
-        </p>
-      )}
+      <Header line={line} onLogOut={onLogOut}>
+        {login.name}
+        {isAdmin && ' (sees all orders)'}
+      </Header>
 
       <main>
         {login.role === 'CUSTOMER' && (
           <PlaceOrder
             token={login.token}
-            onPlaced={(order) => setOrders((shown) => merge(shown, [order]))}
+            onPlaced={show}
             onLoggedOut={onLoggedOut}
           />
         )}
+        {isAdmin && <RidersPanel token={login.token} riders={riders} onLoggedOut={onLoggedOut} />}
         <section>
-          <h2>{login.role === 'ADMIN' ? 'Newest orders' : 'My orders'}</h2>
+          <h2>{isAdmin ? 'Newest orders' : 'My orders'}</h2>
           {orders.length === 0 && line === 'live' && <p className="empty">No orders yet.</p>}
           {orders.map((order) => (
-            <OrderCard key={order.id} order={order} />
+            <OrderCard key={order.id} order={order} rider={order.riderName ? order : justAssigned[order.id]}>
+              {isAdmin && (
+                <AdminActions
+                  token={login.token}
+                  order={order}
+                  hasRider={Boolean(order.riderName ?? justAssigned[order.id])}
+                  riders={riders.list}
+                  onChanged={show}
+                  onAssigned={(rider) => setJustAssigned((all) => ({ ...all, [rider.orderId]: rider }))}
+                  onLoggedOut={onLoggedOut}
+                />
+              )}
+            </OrderCard>
           ))}
         </section>
       </main>

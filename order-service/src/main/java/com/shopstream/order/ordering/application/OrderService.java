@@ -1,9 +1,14 @@
 package com.shopstream.order.ordering.application;
 
+import com.shopstream.events.DeliveryCompleted;
+import com.shopstream.events.DeliveryPickedUp;
 import com.shopstream.events.OrderCancelled;
+import com.shopstream.events.OrderConfirmed;
+import com.shopstream.events.OrderPacked;
 import com.shopstream.events.OrderPlaced;
 import com.shopstream.events.PaymentCompleted;
 import com.shopstream.events.PaymentFailed;
+import com.shopstream.events.RiderAssigned;
 import com.shopstream.events.StockRejected;
 import com.shopstream.order.messaging.OutboxWriter;
 import com.shopstream.order.ordering.domain.CancelReason;
@@ -13,6 +18,8 @@ import com.shopstream.order.ordering.domain.OrderItem;
 import com.shopstream.order.ordering.domain.OrderStatus;
 import com.shopstream.order.ordering.infrastructure.IdempotencyKeyRepository;
 import com.shopstream.order.ordering.infrastructure.OrderRepository;
+import com.shopstream.order.user.domain.User;
+import com.shopstream.order.user.infrastructure.UserRepository;
 import java.time.Clock;
 import java.util.List;
 import java.util.UUID;
@@ -34,15 +41,17 @@ public class OrderService {
     private static final Long MAIN_STORE = 1L;
 
     private final OrderRepository orders;
+    private final UserRepository users;
     private final IdempotencyKeyRepository keys;
     private final RequestHasher hasher;
     private final OutboxWriter outbox;
     private final ApplicationEventPublisher events;
     private final Clock clock;
 
-    public OrderService(OrderRepository orders, IdempotencyKeyRepository keys, RequestHasher hasher,
-                        OutboxWriter outbox, ApplicationEventPublisher events, Clock clock) {
+    public OrderService(OrderRepository orders, UserRepository users, IdempotencyKeyRepository keys,
+                        RequestHasher hasher, OutboxWriter outbox, ApplicationEventPublisher events, Clock clock) {
         this.orders = orders;
+        this.users = users;
         this.keys = keys;
         this.hasher = hasher;
         this.outbox = outbox;
@@ -124,7 +133,73 @@ public class OrderService {
         }
         order.moveTo(OrderStatus.CONFIRMED);
         events.publishEvent(new OrderChanged(order));
+        outbox.add(OrderConfirmed.TYPE, order.getId(), confirmed(order));
         log.info("Order {} is paid and confirmed", order.getId());
+    }
+
+    /** Everything the Delivery service needs, so it never has to ask us. */
+    private OrderConfirmed confirmed(Order order) {
+        User customer = users.findById(order.getCustomerId()).orElseThrow();
+        int itemCount = order.getItems().stream().mapToInt(OrderItem::getQuantity).sum();
+        return new OrderConfirmed(order.getId(), order.getOrderNumber(), order.getStoreId(), customer.getId(),
+                order.getDeliveryAddress(), customer.getName(), customer.getPhone(), itemCount, 0);
+    }
+
+    /** An admin starts to collect the items. */
+    @Transactional
+    public Order startPacking(UUID orderId) {
+        return adminMovesTo(OrderStatus.PACKING, orderId);
+    }
+
+    /** The bag is ready. The Delivery service hears it, and only then lets the rider pick it up. */
+    @Transactional
+    public Order markPacked(UUID orderId) {
+        Order order = adminMovesTo(OrderStatus.PACKED, orderId);
+        outbox.add(OrderPacked.TYPE, orderId, new OrderPacked(orderId, order.getStoreId()));
+        return order;
+    }
+
+    private Order adminMovesTo(OrderStatus next, UUID orderId) {
+        Order order = orders.findById(orderId)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found"));
+        if (!order.getStatus().canMoveTo(next)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "An order cannot go from " + order.getStatus() + " to " + next);
+        }
+        order.moveTo(next);
+        events.publishEvent(new OrderChanged(order));
+        return order;
+    }
+
+    /** Only fills in the rider. The status stays: a rider can be assigned before or after packing. */
+    @Transactional
+    public void riderAssigned(RiderAssigned event) {
+        Order order = orders.findById(event.orderId()).orElseThrow();
+        order.setRider(event.riderId(), event.riderName(), event.riderPhone());
+        events.publishEvent(new OrderChanged(order));
+        log.info("Order {} has a rider", order.getId());
+    }
+
+    @Transactional
+    public void pickedUp(DeliveryPickedUp event) {
+        riderMovesTo(OrderStatus.OUT_FOR_DELIVERY, event.orderId());
+    }
+
+    @Transactional
+    public void delivered(DeliveryCompleted event) {
+        riderMovesTo(OrderStatus.DELIVERED, event.orderId());
+    }
+
+    /** Delivery only tells us what happened. Whether the status changes is decided here, see ADR 015. */
+    private void riderMovesTo(OrderStatus next, UUID orderId) {
+        Order order = orders.findById(orderId).orElseThrow();
+        if (!order.getStatus().canMoveTo(next)) {
+            log.warn("Order {} is {}, so it cannot become {}", orderId, order.getStatus(), next);
+            return;
+        }
+        order.moveTo(next);
+        events.publishEvent(new OrderChanged(order));
+        log.info("Order {} is now {}", orderId, next);
     }
 
     @Transactional

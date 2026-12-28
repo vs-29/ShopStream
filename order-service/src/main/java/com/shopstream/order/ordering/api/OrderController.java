@@ -69,6 +69,17 @@ public class OrderController {
         return OrderResponse.of(orderService.get(id, userId(token), isAdmin(token)));
     }
 
+    // Only admins get here too: SecurityConfig lets nobody else send a POST to an order.
+    @PostMapping("/api/orders/{id}/packing")
+    public OrderResponse startPacking(@PathVariable UUID id) {
+        return OrderResponse.of(orderService.startPacking(id));
+    }
+
+    @PostMapping("/api/orders/{id}/packed")
+    public OrderResponse markPacked(@PathVariable UUID id) {
+        return OrderResponse.of(orderService.markPacked(id));
+    }
+
     private boolean isAdmin(Jwt token) {
         return "ADMIN".equals(token.getClaimAsString("role"));
     }

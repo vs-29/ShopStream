@@ -12,6 +12,9 @@ public final class Topics {
     public static final String PAYMENT_EVENTS = "payment.events";
     public static final String PAYMENT_EVENTS_DLT = "payment.events.DLT";
 
+    public static final String DELIVERY_EVENTS = "delivery.events";
+    public static final String DELIVERY_EVENTS_DLT = "delivery.events.DLT";
+
     /** Events with the same key always go to the same partition, so one order's events stay in order. */
     public static final int PARTITIONS = 3;
 

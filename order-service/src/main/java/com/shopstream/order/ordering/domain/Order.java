@@ -32,6 +32,11 @@ public class Order {
     @Enumerated(EnumType.STRING)
     private CancelReason cancelReason;
 
+    // empty until an admin assigns a rider. A field and not a status: it can happen before or after packing.
+    private UUID riderId;
+    private String riderName;
+    private String riderPhone;
+
     private long total;
     private Instant createdAt;
 
@@ -74,6 +79,12 @@ public class Order {
         this.cancelReason = reason;
     }
 
+    public void setRider(UUID id, String name, String phone) {
+        this.riderId = id;
+        this.riderName = name;
+        this.riderPhone = phone;
+    }
+
     public UUID getId() {
         return id;
     }
@@ -100,6 +111,18 @@ public class Order {
 
     public CancelReason getCancelReason() {
         return cancelReason;
+    }
+
+    public UUID getRiderId() {
+        return riderId;
+    }
+
+    public String getRiderName() {
+        return riderName;
+    }
+
+    public String getRiderPhone() {
+        return riderPhone;
     }
 
     public long getTotal() {

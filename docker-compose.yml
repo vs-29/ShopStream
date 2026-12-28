@@ -121,6 +121,22 @@ services:
       timeout: 5s
       retries: 12
 
+  delivery-service:
+    <<: *service
+    image: ghcr.io/vs-29/shopstream-delivery-service:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      args:
+        SERVICE: delivery-service
+    environment:
+      <<: *service-settings
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/delivery_db
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8084/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
   web:
     profiles: [shop]
     image: ghcr.io/vs-29/shopstream-web:${IMAGE_TAG:-latest}

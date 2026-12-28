@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { logIn, signUp, type Login } from './api';
+import { logIn, logInRider, signUp, type Login } from './api';
 
 export function LoginForm({ message, onLogin }: { message: string; onLogin: (login: Login) => void }) {
-  const [isNew, setIsNew] = useState(false);
+  const [tab, setTab] = useState<'login' | 'signup' | 'rider'>('login');
   const [error, setError] = useState(message);
   const [busy, setBusy] = useState(false);
+  const isNew = tab === 'signup';
+  const isRider = tab === 'rider';
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); // do not reload the page
@@ -16,7 +18,9 @@ export function LoginForm({ message, onLogin }: { message: string; onLogin: (log
       onLogin(
         isNew
           ? await signUp(field('name'), field('email'), field('phone'), field('password'))
-          : await logIn(field('email'), field('password')),
+          : isRider
+            ? await logInRider(field('phone'), field('password'))
+            : await logIn(field('email'), field('password')),
       );
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Something went wrong');
@@ -24,8 +28,8 @@ export function LoginForm({ message, onLogin }: { message: string; onLogin: (log
     }
   }
 
-  function show(newCustomer: boolean) {
-    setIsNew(newCustomer);
+  function show(newTab: typeof tab) {
+    setTab(newTab);
     setError('');
   }
 
@@ -34,11 +38,14 @@ export function LoginForm({ message, onLogin }: { message: string; onLogin: (log
       <h1>ShopStream</h1>
       <div className="card">
         <div className="tabs">
-          <button type="button" aria-pressed={!isNew} onClick={() => show(false)}>
+          <button type="button" aria-pressed={tab === 'login'} onClick={() => show('login')}>
             Log in
           </button>
-          <button type="button" aria-pressed={isNew} onClick={() => show(true)}>
+          <button type="button" aria-pressed={isNew} onClick={() => show('signup')}>
             Sign up
+          </button>
+          <button type="button" aria-pressed={isRider} onClick={() => show('rider')}>
+            Rider
           </button>
         </div>
         <form onSubmit={submit}>
@@ -48,18 +55,20 @@ export function LoginForm({ message, onLogin }: { message: string; onLogin: (log
               <input name="name" autoComplete="name" required maxLength={100} />
             </label>
           )}
-          <label>
-            Email
-            <input name="email" type="email" autoComplete="email" required />
-          </label>
-          {isNew && (
+          {!isRider && (
+            <label>
+              Email
+              <input name="email" type="email" autoComplete="email" required />
+            </label>
+          )}
+          {(isNew || isRider) && (
             <label>
               Phone
               <input name="phone" type="tel" autoComplete="tel" required placeholder="10 digits" />
             </label>
           )}
           <label>
-            Password
+            {isRider ? 'PIN' : 'Password'}
             <input
               name="password"
               type="password"

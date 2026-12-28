@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Login } from './api';
 import { LoginForm } from './LoginForm';
 import { OrdersPage } from './OrdersPage';
+import { RiderPage } from './RiderPage';
 
 // sessionStorage: a refresh keeps you logged in, closing the tab logs you out
 const STORAGE_KEY = 'shopstream.login';
@@ -27,13 +28,14 @@ export function App() {
     setLogin(null);
   }
 
-  return login ? (
-    <OrdersPage
+  if (!login) return <LoginForm message={message} onLogin={start} />;
+
+  const Page = login.role === 'RIDER' ? RiderPage : OrdersPage;
+  return (
+    <Page
       login={login}
       onLogOut={() => end('')}
       onLoggedOut={() => end('Your login has expired. Please log in again.')}
     />
-  ) : (
-    <LoginForm message={message} onLogin={start} />
   );
 }

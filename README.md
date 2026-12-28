@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/vs-29/ShopStream/actions/workflows/ci.yml/badge.svg)](https://github.com/vs-29/ShopStream/actions/workflows/ci.yml)
 
-ShopStream is the backend of a quick-commerce shop, with a small live web page. Three Spring Boot services take an order, reserve its stock and collect the payment. They never call each other: they talk through Kafka events.
+ShopStream is the backend of a quick-commerce shop, with a small live web page. Four Spring Boot services take an order, reserve its stock, collect the payment and deliver it. They never call each other: they talk through Kafka events.
 
 The project focuses on what goes wrong in a system like this: two customers want the last item, a message arrives twice, Kafka is down, or the payment gateway never answers.
 
@@ -10,12 +10,13 @@ The project focuses on what goes wrong in a system like this: two customers want
 
 ## Features in Release 1
 
-- **Accounts:** customers sign up and log in. There are two roles, customer and admin.
+- **Accounts:** customers sign up and log in. There are three roles: customer, admin and rider.
 - **Catalogue:** search, filter, sort and page through products. Admins add, edit and hide them.
 - **Stock:** admins adjust stock and list what is running low.
 - **Orders:** placing an order is safe to repeat, so a double tap creates one order.
 - **Stock reservation:** an order gets all of its items or none, and stock is never oversold.
 - **Payment:** a simulated gateway that can decline, answer slowly or be down.
+- **Delivery:** an admin packs the order and picks a free rider. The rider marks it picked up and delivered.
 - **Live orders page:** customers watch their own orders change, and admins see everyone's newest orders.
 - **Docker:** one command starts the whole shop.
 
@@ -28,28 +29,33 @@ flowchart TB
     order["Order service<br/>accounts, orders, live updates"]
     inventory["Inventory service<br/>catalogue, stock, reservations"]
     payment["Payment service<br/>payments, simulated gateway"]
+    delivery["Delivery service<br/>riders, deliveries, live updates"]
 
     orders_db[("orders_db")]
     inventory_db[("inventory_db")]
     redis[("Redis<br/>categories")]
     payment_db[("payment_db")]
+    delivery_db[("delivery_db")]
 
-    kafka{{"Kafka: order.events, inventory.events, payment.events"}}
+    kafka{{"Kafka: order.events, inventory.events, payment.events, delivery.events"}}
 
     page -- "REST and live updates" --> order
     page -- "REST" --> inventory
+    page -- "REST and live updates" --> delivery
 
     order --> orders_db
     inventory --> inventory_db
     inventory --> redis
     payment --> payment_db
+    delivery --> delivery_db
 
     order <-- "events" --> kafka
     inventory <-- "events" --> kafka
     payment <-- "events" --> kafka
+    delivery <-- "events" --> kafka
 ```
 
-Each service owns its database, and no service reads another one's tables. Locally, the three databases share one PostgreSQL server.
+Each service owns its database, and no service reads another one's tables. Locally, the four databases share one PostgreSQL server.
 
 ### What happens to an order
 
@@ -87,13 +93,45 @@ sequenceDiagram
     end
 ```
 
-This is a **saga**: no transaction spans the three databases. Each service commits its own step, and a later failure is undone by another step, such as putting the stock back.
+This is a **saga**: no transaction spans the databases. Each service commits its own step, and a later failure is undone by another step, such as putting the stock back.
+
+### From confirmed to delivered
+
+```mermaid
+sequenceDiagram
+    actor A as Admin
+    actor R as Rider
+    participant O as Order
+    participant K as Kafka
+    participant D as Delivery
+
+    O->>K: OrderConfirmed
+    K->>D: OrderConfirmed
+    Note over D: a delivery without a rider
+    A->>O: start packing
+    A->>D: assign a free rider
+    D->>K: RiderAssigned
+    K->>O: RiderAssigned
+    A->>O: mark packed
+    O->>K: OrderPacked
+    K->>D: OrderPacked
+    R->>D: picked up
+    D->>K: DeliveryPickedUp
+    K->>O: DeliveryPickedUp
+    R->>D: delivered
+    D->>K: DeliveryCompleted
+    K->>O: DeliveryCompleted
+```
+
+Only the Order service changes an order's status. The Delivery service reports what the rider did, and the Order service decides what that means for the order.
 
 | Topic | Events | Read by |
 | --- | --- | --- |
 | `order.events` | `OrderPlaced`, `OrderCancelled` | Inventory |
+| | `OrderConfirmed`, `OrderPacked` | Delivery |
 | `inventory.events` | `StockReserved`, `StockRejected` | Order, Payment |
 | `payment.events` | `PaymentCompleted`, `PaymentFailed` | Order |
+| `delivery.events` | `RiderAssigned`, `DeliveryPickedUp`, `DeliveryCompleted` | Order |
 
 ## Design decisions
 
@@ -122,6 +160,8 @@ Optimistic locking suits a shop where most orders touch different products, beca
 
 A test sends 100 orders for the last 10 items and checks that stock is never oversold.
 
+The Delivery service protects riders in the same way: when two admins pick the same free rider at once, only one succeeds.
+
 ### Events for one order stay in order
 
 The order id is the Kafka message key, so all events about one order on a topic go to the same partition. Three partitions let a service handle up to three orders at the same moment.
@@ -145,7 +185,8 @@ Updates only flow from the server to the browser, so SSE is enough and simpler t
 ### Security
 
 - The Order service signs a JWT that is valid for 60 minutes. Every service checks it by itself.
-- Passwords are hashed with BCrypt. Sign-up can only create customers.
+- Riders log in to the Delivery service with a phone number and a PIN.
+- Passwords and PINs are hashed with BCrypt. Sign-up can only create customers.
 - The customer id always comes from the token, never from the request body.
 - Secrets come from the environment. Containers run as a non-root user.
 
@@ -160,7 +201,7 @@ Updates only flow from the server to the browser, so SSE is enough and simpler t
 | The gateway is down or too slow | The order is cancelled, the stock goes back, and any charge is cancelled later |
 | The live connection drops | The page reconnects and catches up |
 
-To follow one order through the logs of all three services, search for its correlation id. The Order service returns it in the `X-Correlation-Id` header.
+To follow one order through the logs of all the services, search for its correlation id. The Order service returns it in the `X-Correlation-Id` header.
 
 ## Run it
 
@@ -202,6 +243,7 @@ docker compose up -d
 ./mvnw -pl order-service spring-boot:run
 ./mvnw -pl inventory-service spring-boot:run
 ./mvnw -pl payment-service spring-boot:run
+./mvnw -pl delivery-service spring-boot:run
 ```
 
 ```shell
@@ -221,10 +263,17 @@ The page is then on http://localhost:5173. On Windows, use `.\mvnw.cmd` instead 
 | | `GET /api/orders/{id}` | The order's customer, admin |
 | | `GET /api/orders/stream` (live updates) | Customer, admin |
 | | `GET /api/orders` (the 50 newest) | Admin |
+| | `POST /api/orders/{id}/packing`, `POST /api/orders/{id}/packed` | Admin |
 | Inventory, 8082 | `GET /api/categories`, `GET /api/products` | Anyone |
 | | `POST /api/products`, `PUT /api/products/{id}`, `POST /api/products/{id}/hide` | Admin |
 | | `GET /api/stock`, `GET /api/stock/low`, `POST /api/stock/adjust` | Admin |
 | Payment, 8083 | `GET /api/payments/{orderId}` | Admin |
+| Delivery, 8084 | `POST /api/rider/login` | Anyone |
+| | `GET /api/rider/me`, `POST /api/rider/online`, `POST /api/rider/offline` | Rider |
+| | `GET /api/rider/stream` (live updates) | Rider |
+| | `POST /api/rider/deliveries/{orderId}/picked-up`, `POST /api/rider/deliveries/{orderId}/delivered` | Rider |
+| | `GET /api/riders`, `POST /api/riders`, `POST /api/riders/{id}/deactivate` | Admin |
+| | `POST /api/deliveries/{orderId}/assign` | Admin |
 
 These ports are open when you run the services yourself. In the Docker version, only the page's port 8080 is open, and it passes on the calls that the page needs. Errors use the Problem Details format (RFC 9457).
 
@@ -242,7 +291,7 @@ GitHub Actions runs the tests on every pull request and checks that all images b
 
 | Folder | What is in it |
 | --- | --- |
-| `order-service`, `inventory-service`, `payment-service` | The three services, each with its own Flyway migrations |
+| `order-service`, `inventory-service`, `payment-service`, `delivery-service` | The four services, each with its own Flyway migrations |
 | `shopstream-events` | The event classes and topic names that the services share |
 | `web` | The React page and its nginx settings |
 | `infra` | The script that creates the databases |
@@ -250,13 +299,13 @@ GitHub Actions runs the tests on every pull request and checks that all images b
 ## Known limits
 
 - An order whose stock or payment answer never comes stays `PLACED`. There is no timeout yet.
-- Each copy of the Order service only updates the browsers connected to it, so live updates need one copy for now.
+- Each copy of the Order and Delivery services only updates the browsers connected to it, so live updates need one copy for now.
+- A rider cannot be swapped after being assigned, and wrong PIN tries are not limited.
 - Kafka runs as a single broker without a volume, which is fine for a laptop but not for production.
 - The product list does not show how many are in stock.
 
 ## What is next
 
-- **In progress:** riders and the delivery steps, from packing to delivered.
 - **Planned:** a full customer app, several stores, a live map and ratings.
 
 ## License

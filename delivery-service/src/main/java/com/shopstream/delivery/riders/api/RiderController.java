@@ -1,0 +1,60 @@
+package com.shopstream.delivery.riders.api;
+
+import com.shopstream.delivery.riders.application.RiderService;
+import com.shopstream.delivery.riders.domain.Rider;
+import com.shopstream.delivery.riders.domain.RiderStatus;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.web.bind.annotation.RestController;
+
+/** Rider accounts, for admins only. SecurityConfig keeps everyone else out. */
+@RestController
+public class RiderController {
+
+    private final RiderService riders;
+
+    public RiderController(RiderService riders) {
+        this.riders = riders;
+    }
+
+    @PostMapping("/api/riders")
+    @ResponseStatus(HttpStatus.CREATED)
+    public RiderResponse create(@Valid @RequestBody NewRider request) {
+        return RiderResponse.of(riders.create(request.name(), request.phone(), request.pin()));
+    }
+
+    @GetMapping("/api/riders")
+    public List<RiderResponse> all() {
+        return riders.all().stream().map(RiderResponse::of).toList();
+    }
+
+    @PostMapping("/api/riders/{id}/deactivate")
+    public RiderResponse deactivate(@PathVariable UUID id) {
+        return RiderResponse.of(riders.deactivate(id));
+    }
+
+    public record NewRider(
+            @NotBlank @Size(max = 100) String name,
+            @NotNull @Pattern(regexp = "\\+?[0-9]{10,15}", message = "must be 10 to 15 digits") String phone,
+            @NotNull @Pattern(regexp = "[0-9]{4}", message = "must be 4 digits") String pin) {
+    }
+
+    /** Never contains the PIN, not even the scrambled one. */
+    public record RiderResponse(UUID id, String name, String phone, RiderStatus status, boolean active) {
+
+        static RiderResponse of(Rider r) {
+            return new RiderResponse(r.getId(), r.getName(), r.getPhone(), r.getStatus(), r.isActive());
+        }
+    }
+}

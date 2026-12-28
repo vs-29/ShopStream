@@ -42,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        service: [order-service, inventory-service, payment-service, web]
+        service: [order-service, inventory-service, payment-service, delivery-service, web]
     steps:
       - uses: actions/checkout@v7
       - run: docker compose build ${{ matrix.service }}
@@ -57,7 +57,7 @@ jobs:
       packages: write # this job only
     strategy:
       matrix:
-        service: [order-service, inventory-service, payment-service, web]
+        service: [order-service, inventory-service, payment-service, delivery-service, web]
     env:
       SERVICE: ${{ matrix.service }}
     steps:

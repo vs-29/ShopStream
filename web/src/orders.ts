@@ -13,6 +13,8 @@ export type Order = {
   status: OrderStatus;
   cancelReason: 'OUT_OF_STOCK' | 'PRICE_CHANGED' | 'PAYMENT_FAILED' | null;
   deliveryAddress: string;
+  riderName: string | null; // empty until an admin assigns a rider
+  riderPhone: string | null;
   items: { productId: string; name: string; quantity: number; unitPrice: number }[];
   total: number;
   createdAt: string;

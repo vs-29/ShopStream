@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { rupees, type Order, type OrderStatus } from './orders';
 
 const STATUS: Record<OrderStatus, string> = {
@@ -16,7 +17,13 @@ const CANCEL_REASON: Record<NonNullable<Order['cancelReason']>, string> = {
   PAYMENT_FAILED: 'The payment did not go through. The items are back on the shelf.',
 };
 
-export function OrderCard({ order }: { order: Order }) {
+type Props = {
+  order: Order;
+  rider?: { riderName: string | null; riderPhone: string | null };
+  children?: ReactNode; // the admin's buttons
+};
+
+export function OrderCard({ order, rider, children }: Props) {
   return (
     <article className="card order">
       <div>
@@ -25,7 +32,13 @@ export function OrderCard({ order }: { order: Order }) {
         <p className="small">
           {rupees(order.total)} · {new Date(order.createdAt).toLocaleString('en-IN')} · {order.deliveryAddress}
         </p>
+        {rider?.riderName && (
+          <p className="small">
+            Rider: {rider.riderName}, {rider.riderPhone}
+          </p>
+        )}
         {order.cancelReason && <p className="error">{CANCEL_REASON[order.cancelReason]}</p>}
+        {children}
       </div>
       {/* a new key makes React draw the label again, which plays the short highlight */}
       <span key={order.status} className={`status ${order.status}`}>

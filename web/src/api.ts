@@ -1,11 +1,37 @@
 // Every normal call to the services. The live line is in live.ts.
 import type { Order } from './orders';
 
-export type Login = { token: string; name: string; role: 'CUSTOMER' | 'ADMIN' };
+export type Login = { token: string; name: string; role: 'CUSTOMER' | 'ADMIN' | 'RIDER' };
 export type Product = { id: string; name: string; unitSize: string; price: number };
 export type NewOrder = {
   deliveryAddress: string;
   lines: { productId: string; name: string; quantity: number; unitPrice: number }[];
+};
+
+export type Rider = {
+  id: string;
+  name: string;
+  phone: string;
+  status: 'OFFLINE' | 'AVAILABLE' | 'ON_DELIVERY';
+  active: boolean;
+};
+export type AssignedRider = { orderId: string; riderName: string; riderPhone: string };
+
+/** What a rider sees: their own status, and the one order they are busy with. */
+export type RiderState = {
+  name: string;
+  status: Rider['status'];
+  delivery: {
+    orderId: string;
+    orderNumber: number;
+    status: 'ASSIGNED' | 'PICKED_UP';
+    readyForPickup: boolean;
+    dropAddress: string;
+    customerName: string;
+    customerPhone: string | null;
+    itemCount: number;
+    amountToCollect: number;
+  } | null;
 };
 
 /** The service answered, but with an error. status is the HTTP number, such as 401. */
@@ -18,14 +44,16 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(path: string, options: { token?: string; key?: string; body?: unknown } = {}): Promise<T> {
+type Options = { token?: string; key?: string; body?: unknown; method?: 'POST' };
+
+async function call<T>(path: string, options: Options = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (options.token) headers['Authorization'] = `Bearer ${options.token}`;
   if (options.key) headers['Idempotency-Key'] = options.key;
   if (options.body) headers['Content-Type'] = 'application/json';
 
   const answer = await fetch(path, {
-    method: options.body ? 'POST' : 'GET',
+    method: options.method ?? (options.body ? 'POST' : 'GET'),
     headers,
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
@@ -58,3 +86,41 @@ export const readOrders = (login: Login) =>
 
 export const placeOrder = (token: string, key: string, order: NewOrder) =>
   call<Order>('/api/orders', { token, key, body: order });
+
+// ---- admin ----
+
+export const startPacking = (token: string, orderId: string) =>
+  call<Order>(`/api/orders/${orderId}/packing`, { token, method: 'POST' });
+
+export const markPacked = (token: string, orderId: string) =>
+  call<Order>(`/api/orders/${orderId}/packed`, { token, method: 'POST' });
+
+export const readRiders = (token: string) => call<Rider[]>('/api/riders', { token });
+
+export const createRider = (token: string, name: string, phone: string, pin: string) =>
+  call<Rider>('/api/riders', { token, body: { name, phone, pin } });
+
+export const deactivateRider = (token: string, riderId: string) =>
+  call<Rider>(`/api/riders/${riderId}/deactivate`, { token, method: 'POST' });
+
+/** Right after an order is confirmed, Delivery may not have heard about it yet (404). So try once more a bit later. */
+export async function assignRider(token: string, orderId: string, riderId: string) {
+  const assign = () => call<AssignedRider>(`/api/deliveries/${orderId}/assign`, { token, body: { riderId } });
+  try {
+    return await assign();
+  } catch (e) {
+    if (!(e instanceof ApiError && e.status === 404)) throw e;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    return assign();
+  }
+}
+
+// ---- rider ----
+
+export const logInRider = (phone: string, pin: string) => call<Login>('/api/rider/login', { body: { phone, pin } });
+
+export const readRiderState = (token: string) => call<RiderState>('/api/rider/me', { token });
+
+/** The rider's buttons. Each one answers with the rider's new state. */
+export const riderTap = (token: string, button: string) =>
+  call<RiderState>(`/api/rider/${button}`, { token, method: 'POST' });
