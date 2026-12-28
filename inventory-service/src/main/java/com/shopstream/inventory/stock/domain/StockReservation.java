@@ -13,7 +13,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-/** The items set aside for one order. We keep the lines so P5 can put back exactly what was taken. */
+/** The items set aside for one order. We keep the lines so we can put back exactly what was taken. */
 @Entity
 @Table(name = "stock_reservations")
 public class StockReservation {
@@ -58,6 +58,11 @@ public class StockReservation {
         this.createdAt = createdAt;
     }
 
+    /** The items are back on the shelf. */
+    public void markReleased() {
+        this.status = Status.RELEASED;
+    }
+
     public UUID getId() {
         return id;
     }
@@ -66,7 +71,15 @@ public class StockReservation {
         return orderId;
     }
 
+    public Long getStoreId() {
+        return storeId;
+    }
+
     public Status getStatus() {
         return status;
+    }
+
+    public List<Line> getLines() {
+        return lines;
     }
 }

@@ -1,7 +1,8 @@
 package com.shopstream.order.ordering.domain;
 
-/** Why an order was cancelled. P5 adds the payment reasons. */
+/** Why an order was cancelled. */
 public enum CancelReason {
     OUT_OF_STOCK,
-    PRICE_CHANGED
+    PRICE_CHANGED,
+    PAYMENT_FAILED
 }

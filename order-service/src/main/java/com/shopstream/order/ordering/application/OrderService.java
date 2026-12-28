@@ -1,6 +1,9 @@
 package com.shopstream.order.ordering.application;
 
+import com.shopstream.events.OrderCancelled;
 import com.shopstream.events.OrderPlaced;
+import com.shopstream.events.PaymentCompleted;
+import com.shopstream.events.PaymentFailed;
 import com.shopstream.events.StockRejected;
 import com.shopstream.order.messaging.OutboxWriter;
 import com.shopstream.order.ordering.domain.CancelReason;
@@ -101,8 +104,40 @@ public class OrderService {
             log.info("Order {} is already {}, so the stock answer changes nothing", order.getId(), order.getStatus());
             return;
         }
-        order.cancel(CancelReason.valueOf(event.reason().name()));
-        log.info("Order {} cancelled: {} for product {}", order.getId(), event.reason(), event.productId());
+        log.info("Stock rejected for order {}: {} for product {}", order.getId(), event.reason(), event.productId());
+        cancel(order, CancelReason.valueOf(event.reason().name()));
+    }
+
+    @Transactional
+    public void paymentCompleted(PaymentCompleted event) {
+        Order order = orders.findById(event.orderId()).orElseThrow();
+        if (order.getStatus() != OrderStatus.PLACED) {
+            log.warn("Order {} is already {}, but payment {} arrived", order.getId(), order.getStatus(),
+                    event.paymentId());
+            return;
+        }
+        order.moveTo(OrderStatus.CONFIRMED);
+        log.info("Order {} is paid and confirmed", order.getId());
+    }
+
+    @Transactional
+    public void paymentFailed(PaymentFailed event) {
+        Order order = orders.findById(event.orderId()).orElseThrow();
+        if (order.getStatus() != OrderStatus.PLACED) {
+            log.info("Order {} is already {}, so the failed payment changes nothing", order.getId(),
+                    order.getStatus());
+            return;
+        }
+        log.info("Payment failed for order {}: {}", order.getId(), event.reason());
+        cancel(order, CancelReason.PAYMENT_FAILED);
+    }
+
+    /** Cancels the order and tells the other services, in one transaction. Inventory then puts the stock back. */
+    private void cancel(Order order, CancelReason reason) {
+        String previousStatus = order.getStatus().name();
+        order.cancel(reason);
+        outbox.add(OrderCancelled.TYPE, order.getId(),
+                new OrderCancelled(order.getId(), reason.name(), previousStatus));
     }
 
     @Transactional(readOnly = true)
