@@ -10,6 +10,7 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import org.springframework.security.test.context.support.WithMockUser;
 import org.springframework.test.web.servlet.MockMvc;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -28,6 +29,7 @@ class ProductControllerTests {
     MockMvc mockMvc;
 
     @Test
+    @WithMockUser(roles = "ADMIN") // only admins may add products
     void badProductGets400() throws Exception {
         // Arrange: a product with an empty name and a negative price
         String badProduct = """
