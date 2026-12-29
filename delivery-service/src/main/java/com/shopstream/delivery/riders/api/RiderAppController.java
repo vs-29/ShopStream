@@ -3,6 +3,7 @@ package com.shopstream.delivery.riders.api;
 import com.shopstream.delivery.deliveries.application.DeliveryService;
 import com.shopstream.delivery.deliveries.domain.Delivery;
 import com.shopstream.delivery.deliveries.domain.DeliveryStatus;
+import com.shopstream.delivery.offers.application.OfferService;
 import com.shopstream.delivery.riders.application.RiderService;
 import com.shopstream.delivery.riders.domain.Rider;
 import com.shopstream.delivery.riders.domain.RiderStatus;
@@ -28,12 +29,15 @@ public class RiderAppController {
 
     private final RiderService riders;
     private final DeliveryService deliveries;
+    private final OfferService offers;
     private final LiveRiders liveRiders;
     private final Clock clock;
 
-    public RiderAppController(RiderService riders, DeliveryService deliveries, LiveRiders liveRiders, Clock clock) {
+    public RiderAppController(RiderService riders, DeliveryService deliveries, OfferService offers,
+                              LiveRiders liveRiders, Clock clock) {
         this.riders = riders;
         this.deliveries = deliveries;
+        this.offers = offers;
         this.liveRiders = liveRiders;
         this.clock = clock;
     }
@@ -47,7 +51,8 @@ public class RiderAppController {
     public Me me(@AuthenticationPrincipal Jwt token) {
         Rider rider = riders.get(riderId(token));
         return new Me(rider.getName(), rider.getStatus(),
-                deliveries.current(rider.getId()).map(CurrentDelivery::of).orElse(null));
+                deliveries.current(rider.getId()).map(CurrentDelivery::of).orElse(null),
+                offers.openOfferOf(rider.getId()).orElse(null));
     }
 
     @PostMapping("/api/rider/online")
@@ -59,6 +64,18 @@ public class RiderAppController {
     @PostMapping("/api/rider/offline")
     public Me goOffline(@AuthenticationPrincipal Jwt token) {
         riders.setOnline(riderId(token), false);
+        return me(token);
+    }
+
+    @PostMapping("/api/rider/offers/{offerId}/accept")
+    public Me accept(@AuthenticationPrincipal Jwt token, @PathVariable UUID offerId) {
+        offers.accept(offerId, riderId(token));
+        return me(token);
+    }
+
+    @PostMapping("/api/rider/offers/{offerId}/reject")
+    public Me reject(@AuthenticationPrincipal Jwt token, @PathVariable UUID offerId) {
+        offers.reject(offerId, riderId(token));
         return me(token);
     }
 
@@ -93,8 +110,8 @@ public class RiderAppController {
     public record HandOver(@Pattern(regexp = "[0-9]{4}", message = "must be 4 digits") String otp) {
     }
 
-    /** delivery is empty when the rider has nothing to deliver. */
-    public record Me(String name, RiderStatus status, CurrentDelivery delivery) {
+    /** delivery is empty when the rider has nothing to deliver, and offer when nobody is asking them anything. */
+    public record Me(String name, RiderStatus status, CurrentDelivery delivery, OfferService.OpenOffer offer) {
     }
 
     public record CurrentDelivery(UUID orderId, Long orderNumber, DeliveryStatus status, boolean readyForPickup,

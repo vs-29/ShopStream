@@ -17,7 +17,8 @@ The project focuses on what goes wrong in a system like this: two customers want
 - **Orders:** placing an order is safe to repeat, so a double tap creates one order.
 - **Stock reservation:** an order gets all of its items or none, and stock is never oversold.
 - **Payment:** a simulated gateway that can decline, answer slowly or be down.
-- **Delivery:** an admin packs the order and picks a free rider. The rider picks it up, and can finish only with the 4-digit code that the customer sees.
+- **Finding a rider:** every order is offered to the rider who has been free the longest. They have 15 seconds to accept, then the next rider is asked.
+- **Delivery:** the rider picks up the packed order, and can finish only with the 4-digit code that the customer sees.
 - **Live orders page:** customers watch their own orders change, and admins see everyone's newest orders.
 - **Docker:** one command starts the whole shop.
 
@@ -110,7 +111,10 @@ sequenceDiagram
     K->>D: OrderConfirmed
     Note over D: a delivery without a rider
     A->>O: start packing
-    A->>D: assign a free rider
+    loop until a rider accepts
+        D->>R: offer to the longest free rider, for 15 seconds
+        R-->>D: accept, reject or no answer
+    end
     D->>K: RiderAssigned
     K->>O: RiderAssigned
     A->>O: mark packed
@@ -163,6 +167,21 @@ Optimistic locking suits a shop where most orders touch different products, beca
 A test sends 100 orders for the last 10 items and checks that stock is never oversold.
 
 The Delivery service protects riders in the same way: when two admins pick the same free rider at once, only one succeeds.
+
+### Finding a rider: queues in the database, not in memory
+
+Two queues meet: orders without a rider, oldest first, and free riders, longest free first. Both are ordinary PostgreSQL tables, sorted by a time. A Java `PriorityQueue` would be empty after a restart, and two copies of the service would each have a different one.
+
+The 15 seconds are also a time in the database, `expires_at`. A job looks every second for offers that ran out, so a restart loses no timer. A rider who says no or does not answer goes to the back of the queue, and is asked about the same order again after a minute at the earliest. Meanwhile an admin can choose a rider by hand.
+
+A rider can press Accept in the same moment as the offer runs out. Both changes say "only if it is still open", so the database lets exactly one of them win:
+
+```sql
+UPDATE offers SET status = 'ACCEPTED'
+WHERE id = ? AND rider_id = ? AND status = 'OFFERED' AND expires_at > ?
+```
+
+**Why the longest free rider:** all riders wait at one store, so taking turns is fair. With several stores, the distance would matter more. The rule is in one small class, `LongestFreeFirst`, so it can be replaced without touching the rest.
 
 ### Events for one order stay in order
 
@@ -275,8 +294,10 @@ The page is then on http://localhost:5173. On Windows, use `.\mvnw.cmd` instead 
 | Delivery, 8084 | `POST /api/rider/login` | Anyone |
 | | `GET /api/rider/me`, `POST /api/rider/online`, `POST /api/rider/offline` | Rider |
 | | `GET /api/rider/stream` (live updates) | Rider |
+| | `POST /api/rider/offers/{offerId}/accept`, `POST /api/rider/offers/{offerId}/reject` | Rider |
 | | `POST /api/rider/deliveries/{orderId}/picked-up`, `POST /api/rider/deliveries/{orderId}/delivered` | Rider |
 | | `GET /api/riders`, `POST /api/riders`, `POST /api/riders/{id}/deactivate` | Admin |
+| | `GET /api/deliveries/waiting` | Admin |
 | | `POST /api/deliveries/{orderId}/assign`, `POST /api/deliveries/{orderId}/unlock` | Admin |
 
 These ports are open when you run the services yourself. In the Docker version, only the page's port 8080 is open, and it passes on the calls that the page needs. Errors use the Problem Details format (RFC 9457).
@@ -287,7 +308,7 @@ These ports are open when you run the services yourself. In the Docker version, 
 ./mvnw verify
 ```
 
-The tests start real PostgreSQL and Kafka containers with Testcontainers, so Docker must be running. They cover the hard cases: 100 orders for the last 10 items, the same tap ten times at once, repeated events, a gateway that answers too late, and stock that is put back exactly once.
+The tests start real PostgreSQL and Kafka containers with Testcontainers, so Docker must be running. They cover the hard cases: 100 orders for the last 10 items, the same tap ten times at once, a rider who accepts just as the offer runs out, repeated events, a gateway that answers too late, and stock that is put back exactly once.
 
 GitHub Actions runs the tests on every pull request and checks that all images build. On `main`, it also publishes the images to GitHub's container registry.
 
@@ -304,6 +325,7 @@ GitHub Actions runs the tests on every pull request and checks that all images b
 
 - An order whose stock or payment answer never comes stays `PLACED`. There is no timeout yet.
 - Each copy of the Order and Delivery services only updates the browsers connected to it, so live updates need one copy for now.
+- A rider who closes the page without going offline stays in the queue, so an order can lose 15 seconds on them.
 - A rider cannot be swapped after being assigned, and wrong PIN tries at the rider's login are not limited.
 - Kafka runs as a single broker, which is fine for a laptop but not for production.
 - The product list shows the stock of the moment it was read. If two customers want the last item, one order is still cancelled.

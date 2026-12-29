@@ -27,6 +27,9 @@ public class Rider {
     @Enumerated(EnumType.STRING)
     private RiderStatus status;
 
+    // The rider's place in the queue: the longest free goes first. Empty while the rider is not free.
+    private Instant freeSince;
+
     private Instant createdAt;
 
     // Two admins can both read "this rider is free" before either one saves. The version refuses the second save.
@@ -48,13 +51,28 @@ public class Rider {
         this.createdAt = createdAt;
     }
 
-    public void setStatus(RiderStatus status) {
-        this.status = status;
+    /** Joins the queue, at the end. */
+    public void becomeFree(Instant now) {
+        this.status = RiderStatus.AVAILABLE;
+        this.freeSince = now;
+    }
+
+    public void startDelivery() {
+        leaveQueue(RiderStatus.ON_DELIVERY);
+    }
+
+    public void goOffline() {
+        leaveQueue(RiderStatus.OFFLINE);
     }
 
     public void deactivate() {
         this.active = false;
-        this.status = RiderStatus.OFFLINE;
+        goOffline();
+    }
+
+    private void leaveQueue(RiderStatus next) {
+        this.status = next;
+        this.freeSince = null;
     }
 
     public UUID getId() {
@@ -79,5 +97,9 @@ public class Rider {
 
     public RiderStatus getStatus() {
         return status;
+    }
+
+    public Instant getFreeSince() {
+        return freeSince;
     }
 }

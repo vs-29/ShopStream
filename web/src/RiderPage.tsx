@@ -4,6 +4,7 @@ import { HandOver } from './HandOver';
 import { Header, type LineState } from './Header';
 import { follow } from './live';
 import { rupees } from './orders';
+import { RiderOffer } from './RiderOffer';
 import { useAction } from './useAction';
 
 type Props = { login: Login; onLogOut: () => void; onLoggedOut: () => void };
@@ -38,6 +39,7 @@ export function RiderPage({ login, onLogOut, onLoggedOut }: Props) {
 
   const tap = (button: string) => run(() => show(riderTap(login.token, button)));
   const delivery = me?.delivery;
+  const offer = me?.offer;
   const askForCode = delivery?.status === 'PICKED_UP' && delivery.otpNeeded;
 
   return (
@@ -46,7 +48,16 @@ export function RiderPage({ login, onLogOut, onLoggedOut }: Props) {
         {login.name} (rider)
       </Header>
       <main className="rider">
-        {me && !delivery && (
+        {offer && !delivery && (
+          // the key starts a new countdown for every new offer
+          <RiderOffer
+            key={offer.id}
+            offer={offer}
+            busy={busy}
+            onAnswer={(answer) => tap(`offers/${offer.id}/${answer}`)}
+          />
+        )}
+        {me && !delivery && !offer && (
           <section className="card">
             <h2>{me.status === 'AVAILABLE' ? 'You are online' : 'You are offline'}</h2>
             <p>{me.status === 'AVAILABLE' ? 'Waiting for an order…' : 'Go online to get orders.'}</p>

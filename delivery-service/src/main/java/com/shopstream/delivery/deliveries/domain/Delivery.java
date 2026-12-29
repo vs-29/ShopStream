@@ -30,7 +30,7 @@ public class Delivery {
     private int itemCount;
     private long amountToCollect;
 
-    // empty until an admin assigns a rider
+    // empty until a rider accepts
     private UUID riderId;
 
     @Enumerated(EnumType.STRING)

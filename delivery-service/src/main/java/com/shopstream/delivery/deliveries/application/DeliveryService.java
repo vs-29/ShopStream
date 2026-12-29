@@ -4,6 +4,8 @@ import com.shopstream.delivery.deliveries.domain.Delivery;
 import com.shopstream.delivery.deliveries.domain.DeliveryStatus;
 import com.shopstream.delivery.deliveries.infrastructure.DeliveryRepository;
 import com.shopstream.delivery.messaging.OutboxWriter;
+import com.shopstream.delivery.offers.domain.OfferStatus;
+import com.shopstream.delivery.offers.infrastructure.OfferRepository;
 import com.shopstream.delivery.riders.application.RiderChanged;
 import com.shopstream.delivery.riders.application.RiderService;
 import com.shopstream.delivery.riders.domain.Rider;
@@ -40,15 +42,17 @@ public class DeliveryService {
 
     private final DeliveryRepository deliveries;
     private final RiderService riders;
+    private final OfferRepository offers;
     private final PasswordEncoder hashes;
     private final OutboxWriter outbox;
     private final ApplicationEventPublisher events;
     private final Clock clock;
 
-    public DeliveryService(DeliveryRepository deliveries, RiderService riders, PasswordEncoder hashes,
-                           OutboxWriter outbox, ApplicationEventPublisher events, Clock clock) {
+    public DeliveryService(DeliveryRepository deliveries, RiderService riders, OfferRepository offers,
+                           PasswordEncoder hashes, OutboxWriter outbox, ApplicationEventPublisher events, Clock clock) {
         this.deliveries = deliveries;
         this.riders = riders;
+        this.offers = offers;
         this.hashes = hashes;
         this.outbox = outbox;
         this.events = events;
@@ -61,7 +65,8 @@ public class DeliveryService {
             log.info("Order {} already has a delivery", order.orderId());
             return;
         }
-        deliveries.save(new Delivery(order, clock.instant()));
+        deliveries.save(new Delivery(order, clock.instant())); // OfferService finds it here within a second
+        events.publishEvent(RiderChanged.onlyForAdmins());
         log.info("Order {} needs a rider", order.orderId());
     }
 
@@ -79,10 +84,25 @@ public class DeliveryService {
         }
     }
 
-    /** An admin picks a rider for an order. Returns the rider, so the page can show the name at once. */
+    /**
+     * An admin picks a rider by hand, for when no rider accepts. Returns the rider, so the page can show the name at
+     * once. While a rider is being asked, that rider decides, so the admin has to wait for the answer.
+     */
     @Transactional
     public Rider assign(UUID orderId, UUID riderId) {
-        Delivery delivery = find(orderId);
+        if (offers.existsByOrderIdAndStatus(orderId, OfferStatus.OFFERED)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "A rider is being asked about this order right now");
+        }
+        if (offers.existsByRiderIdAndStatus(riderId, OfferStatus.OFFERED)) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This rider is being asked about another order");
+        }
+        return giveTo(orderId, riderId);
+    }
+
+    /** From here on the order belongs to this rider: they accepted it, or an admin chose them. */
+    @Transactional
+    public Rider giveTo(UUID orderId, UUID riderId) {
+        Delivery delivery = get(orderId);
         Rider rider = riders.get(riderId);
 
         if (rider.getStatus() != RiderStatus.AVAILABLE) {
@@ -91,11 +111,21 @@ public class DeliveryService {
         check(delivery, DeliveryStatus.ASSIGNED);
 
         delivery.assignTo(riderId);
-        rider.setStatus(RiderStatus.ON_DELIVERY);
+        rider.startDelivery();
         outbox.add(RiderAssigned.TYPE, orderId,
                 new RiderAssigned(orderId, riderId, rider.getName(), rider.getPhone()));
         events.publishEvent(new RiderChanged(riderId));
         return rider;
+    }
+
+    @Transactional(readOnly = true)
+    public List<Delivery> withoutRider() {
+        return deliveries.findByStatusOrderByCreatedAt(DeliveryStatus.UNASSIGNED);
+    }
+
+    @Transactional(readOnly = true)
+    public List<Delivery> withoutRiderOrOffer() {
+        return deliveries.findWithoutRiderOrOffer();
     }
 
     /** The order this rider is busy with. After it is delivered, the rider can no longer see the customer. */
@@ -139,7 +169,7 @@ public class DeliveryService {
         }
 
         delivery.complete();
-        riders.get(riderId).setStatus(RiderStatus.AVAILABLE); // free for the next order
+        riders.get(riderId).becomeFree(clock.instant()); // back in the queue, at the end
         outbox.add(DeliveryCompleted.TYPE, orderId, new DeliveryCompleted(orderId, riderId, clock.instant()));
         events.publishEvent(new RiderChanged(riderId));
     }
@@ -163,7 +193,7 @@ public class DeliveryService {
     /** After 5 wrong codes, an admin talks to the rider and the customer, and then gives 5 new tries. */
     @Transactional
     public void unlock(UUID orderId) {
-        Delivery delivery = find(orderId);
+        Delivery delivery = get(orderId);
         if (!delivery.isOtpLocked()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This delivery is not locked");
         }
@@ -180,14 +210,15 @@ public class DeliveryService {
         }
     }
 
-    private Delivery find(UUID orderId) {
+    @Transactional(readOnly = true)
+    public Delivery get(UUID orderId) {
         return deliveries.findByOrderId(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
                         "Delivery does not know this order. Orders confirmed before this service existed stay unknown"));
     }
 
     private Delivery findOwn(UUID orderId, UUID riderId) {
-        Delivery delivery = find(orderId);
+        Delivery delivery = get(orderId);
         if (!riderId.equals(delivery.getRiderId())) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This is not your delivery");
         }

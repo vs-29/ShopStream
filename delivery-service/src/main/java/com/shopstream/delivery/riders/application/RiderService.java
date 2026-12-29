@@ -1,5 +1,6 @@
 package com.shopstream.delivery.riders.application;
 
+import com.shopstream.delivery.offers.infrastructure.OfferRepository;
 import com.shopstream.delivery.riders.domain.Rider;
 import com.shopstream.delivery.riders.domain.RiderStatus;
 import com.shopstream.delivery.riders.infrastructure.RiderRepository;
@@ -28,14 +29,16 @@ public class RiderService {
     private static final Duration TOKEN_LIFETIME = Duration.ofHours(12);
 
     private final RiderRepository riders;
+    private final OfferRepository offers;
     private final PasswordEncoder pins;
     private final JwtEncoder tokens;
     private final ApplicationEventPublisher events;
     private final Clock clock;
 
-    public RiderService(RiderRepository riders, PasswordEncoder pins, JwtEncoder tokens,
+    public RiderService(RiderRepository riders, OfferRepository offers, PasswordEncoder pins, JwtEncoder tokens,
                         ApplicationEventPublisher events, Clock clock) {
         this.riders = riders;
+        this.offers = offers;
         this.pins = pins;
         this.tokens = tokens;
         this.events = events;
@@ -64,6 +67,7 @@ public class RiderService {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "This rider is still delivering an order");
         }
         rider.deactivate();
+        offers.rejectAllOf(riderId);
         events.publishEvent(new RiderChanged(riderId));
         return rider;
     }
@@ -86,7 +90,27 @@ public class RiderService {
         if (rider.getStatus() == RiderStatus.ON_DELIVERY) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "Deliver your order first");
         }
-        rider.setStatus(online ? RiderStatus.AVAILABLE : RiderStatus.OFFLINE);
+        if (!online) {
+            rider.goOffline();
+            offers.rejectAllOf(riderId);
+        } else if (rider.getStatus() == RiderStatus.OFFLINE) { // a second tap must not cost the rider their place
+            rider.becomeFree(clock.instant());
+        }
+        events.publishEvent(new RiderChanged(riderId));
+    }
+
+    @Transactional(readOnly = true)
+    public List<Rider> freeWithoutOffer() {
+        return riders.findFreeWithoutOffer();
+    }
+
+    /** Whoever passes on an order lets the others go first. Else one rider who never answers would delay every order. */
+    @Transactional
+    public void backOfTheQueue(UUID riderId) {
+        Rider rider = get(riderId);
+        if (rider.getStatus() == RiderStatus.AVAILABLE) {
+            rider.becomeFree(clock.instant());
+        }
         events.publishEvent(new RiderChanged(riderId));
     }
 

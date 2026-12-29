@@ -48,7 +48,7 @@ public class LiveRiders {
         return line;
     }
 
-    /** Runs only after the database has saved the change. A rider hears only about themself. */
+    /** Runs only after the database has saved the change. A rider hears only about themself, an admin about all. */
     @TransactionalEventListener
     public void onRiderChanged(RiderChanged change) {
         for (Viewer viewer : viewers) {
