@@ -8,6 +8,8 @@ The project focuses on what goes wrong in a system like this: two customers want
 
 **Built with:** Java 21, Spring Boot 4.2, Spring Security (JWT), Hibernate/JPA, Flyway, Kafka, PostgreSQL, Redis, Resilience4j, React, TypeScript, Docker, Testcontainers, GitHub Actions
 
+**Jump to:** [Architecture](#architecture) · [Design decisions](#design-decisions) · [Challenges](#challenges) · [Run it](#run-it) · [API](#api) · [Known limits](#known-limits)
+
 ## Features in Release 1
 
 - **Accounts:** customers sign up and log in. There are three roles: customer, admin and rider.
@@ -59,6 +61,33 @@ flowchart TB
 ```
 
 Each service owns its database, and no service reads another one's tables. Locally, the four databases share one PostgreSQL server.
+
+| Service | What only this service decides |
+| --- | --- |
+| Order | Who may log in as a customer or admin, and the status of every order |
+| Inventory | What is sold, at what price, and who gets the last item |
+| Payment | Whether an order is charged, and whether money goes back |
+| Delivery | Which rider gets an order, and whether the delivery code is right |
+
+### Inside a service
+
+All four services are built the same way. Code is grouped by topic first, such as `ordering` or `stock`, and then by layer:
+
+| Package | Job |
+| --- | --- |
+| `api` | Takes the HTTP request and shapes the answer |
+| `application` | Runs one use case in one transaction |
+| `domain` | The entities and their rules, such as which status may follow which |
+| `infrastructure` | Reads and writes the database |
+| `messaging` | One per service: the Kafka listeners, the outbox and the list of handled events |
+
+A message from Kafka takes the same path every time. Steps 2 to 4 are one database transaction, so either all of them happen or none:
+
+1. A listener receives the event.
+2. It writes the event's id to `processed_events`, and stops if the id is already there.
+3. It calls the application layer, which changes the data.
+4. The answer is saved as a new event in the `outbox` table.
+5. Shortly after, the relay sends that event to Kafka.
 
 ### What happens to an order
 
@@ -137,7 +166,24 @@ sequenceDiagram
     K->>O: DeliveryCompleted
 ```
 
-Only the Order service changes an order's status. The Delivery service reports what the rider did, and the Order service decides what that means for the order.
+### The status of an order
+
+```mermaid
+stateDiagram-v2
+    [*] --> PLACED
+    PLACED --> CONFIRMED: paid
+    PLACED --> CANCELLED: no stock, new price,<br/>payment failed or too late
+    CONFIRMED --> PACKING: admin starts packing
+    PACKING --> PACKED: admin is done
+    PACKED --> OUT_FOR_DELIVERY: rider picks it up
+    OUT_FOR_DELIVERY --> DELIVERED: right code
+    DELIVERED --> [*]
+    CANCELLED --> [*]
+```
+
+Only the Order service changes an order's status, and no step can be skipped. The Delivery service reports what the rider did, and the Order service decides what that means for the order. The rider is not a status, because one can be found before, during or after packing.
+
+### Topics and events
 
 | Topic | Events | Read by |
 | --- | --- | --- |
@@ -149,6 +195,14 @@ Only the Order service changes an order's status. The Delivery service reports w
 | `delivery.events` | `RiderAssigned`, `DeliveryPickedUp`, `DeliveryCompleted` | Order |
 
 ## Design decisions
+
+Each part says what was chosen and why. The biggest ones also name the cost.
+
+### Services talk through events, not calls
+
+If the Order service called Inventory and Payment directly, all three would have to be up for every order. With Kafka between them, a customer can place an order while another service is down or restarting, and that service catches up later.
+
+**The cost:** the customer first sees `PLACED` and gets the real answer a moment later, so the page needs live updates. Every service also has to cope with messages that come late or twice. Most of the decisions below exist because of that.
 
 ### No lost events: transactional outbox
 
@@ -194,7 +248,7 @@ WHERE id = ? AND rider_id = ? AND status = 'OFFERED' AND expires_at > ?
 
 ### Events for one order stay in order
 
-The order id is the Kafka message key, so all events about one order on a topic go to the same partition. Three partitions let a service handle up to three orders at the same moment.
+The order id is the Kafka message key, so all events about one order on a topic go to the same partition. There are three partitions, and Inventory and Payment read them with three threads each, so each can work on up to three orders at the same moment.
 
 ### A payment gateway that cannot be trusted
 
@@ -229,8 +283,8 @@ Updates only flow from the server to the browser, so SSE is enough and simpler t
 
 ### Security
 
-- The Order service signs a JWT that is valid for 60 minutes. Every service checks it by itself.
-- Riders log in to the Delivery service with a phone number and a PIN.
+- Customers and admins log in at the Order service and get a JWT that is valid for 60 minutes. Every service checks it by itself.
+- Riders log in at the Delivery service with a phone number and a PIN. Their JWT lasts 12 hours, so nobody is logged out in the middle of a shift.
 - Passwords and PINs are hashed with BCrypt. Sign-up can only create customers.
 - The customer id always comes from the token, never from the request body.
 - Secrets come from the environment. Containers run as a non-root user.
@@ -253,6 +307,62 @@ Four digits are easy to guess if you may try often, and a hash alone does not ch
 | The live connection drops | The page reconnects and catches up |
 
 To follow one order through the logs of all the services, search for its correlation id. The Order service returns it in the `X-Correlation-Id` header.
+
+## Challenges
+
+These problems came up while planning, building and trying out the shop.
+
+### A confirmed order that no rider could get
+
+**What happened:** order 1006 was paid and confirmed, but the Delivery service said it did not know the order. The outbox had marked the `OrderConfirmed` event as sent, yet the event was not in Kafka.
+
+**Why:** two things had gone wrong together. An older copy of the services was still running next to the containers, on the same database and Kafka. And the Kafka container had been recreated without a volume, so it had forgotten everything. Kafka numbers its senders to recognise repeated messages, and an empty Kafka starts again at 0. In a separate test Kafka, two senders did end up with the same number. The most likely explanation is that Kafka took the real event for a repeat and dropped it, but that last step was not proven for order 1006 itself.
+
+**The fix:** Kafka now keeps its data in a volume, and only one copy of the shop may run at a time.
+
+**The lesson:** an outbox only promises that an event is handed to Kafka. It is as safe as the Kafka behind it.
+
+### Customers could order what was not there
+
+**What happened:** the first version of the page did not know the stock. It accepted an order for an item with 0 left, and the order was cancelled a moment later. The data was correct, but it was a bad experience.
+
+**The fix:** the page now shows how many are left, blocks items that are out of stock, and checks the cart again right before ordering.
+
+**The lesson:** the check on the page is only there to help the customer. Two people can still see the same last item, so Inventory always makes the real decision.
+
+### Orders that waited forever
+
+**What happened:** with the Payment service down, an order stayed `PLACED` and its stock stayed reserved. If Payment came back hours later, it could still charge the customer.
+
+**The fix:** the [2-minute limit](#no-order-waits-forever-a-2-minute-limit). Cancelling the order was the easy part. Most of the work was the late answers, where a payment and a cancel cross each other.
+
+**The lesson:** in a system built on events, "no answer" is a case of its own and needs a rule.
+
+### One price on the page, another at checkout
+
+**What happened:** the first plan was to cache the product list in Redis and read the real price only at checkout. A customer could then see one price and be charged another.
+
+**The fix:** the product cache was dropped before it was built. Prices come from PostgreSQL, and each order carries the price the customer saw, so a changed price stops the order before any payment.
+
+**The lesson:** before caching something, ask what happens when it is a little old. An old category name does no harm, but an old price does.
+
+### A cache that could take the page down
+
+**What happened:** with Redis stopped, a cached list answered with an error 500, although PostgreSQL had the data.
+
+**The fix:** Redis gets half a second to answer. If it fails, the service logs the problem and reads from PostgreSQL.
+
+### A 4-digit code is easy to guess
+
+**What happened:** hashing the delivery code hides it from the Delivery service, but there are only 10,000 codes to try. So wrong codes are counted, and five of them lock the handover.
+
+**The catch:** a wrong code throws an exception, and an exception normally undoes the whole transaction. That would undo the count as well, and a rider could guess forever. This one exception is therefore told not to roll back.
+
+### Keeping a live connection honest
+
+- **Login:** the browser's own `EventSource` cannot send a login token in a header. The page reads the stream with `fetch` instead, and reconnects by itself.
+- **Dead connections:** a connection can break without anyone noticing. The server says "still here" every 10 seconds, and the page reconnects after 25 seconds of silence.
+- **Stopping:** open live connections made the Order service take 30 seconds to stop. It now hangs up first, and the pages call back.
 
 ## Run it
 
@@ -347,11 +457,12 @@ GitHub Actions runs the tests on every pull request and checks that all images b
 
 ## Known limits
 
+- The shop has not been load tested, so there are no numbers yet for how many orders it can handle.
 - The simulated gateway keeps its payments in memory, so after a restart of the Payment service it no longer knows what it charged.
 - Each copy of the Order and Delivery services only updates the browsers connected to it, so live updates need one copy for now.
 - A rider who closes the page without going offline stays in the queue, so an order can lose 15 seconds on them.
 - A rider cannot be swapped after being assigned, and wrong PIN tries at the rider's login are not limited.
-- Kafka runs as a single broker, which is fine for a laptop but not for production.
+- Kafka runs as a single broker, which is fine for a laptop but not for production. If its data is lost, so are the events that were not read yet.
 - The product list shows the stock of the moment it was read. If two customers want the last item, one order is still cancelled.
 
 ## What is next
