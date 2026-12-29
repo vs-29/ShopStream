@@ -1,6 +1,7 @@
 package com.shopstream.order.ordering.infrastructure;
 
 import com.shopstream.order.ordering.domain.Order;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -22,6 +23,10 @@ public interface OrderRepository extends JpaRepository<Order, UUID> {
 
     @EntityGraph(attributePaths = "items")
     List<Order> findByIdInOrderByCreatedAtDesc(List<UUID> ids);
+
+    /** Orders that were placed before this time and still have no answer. Oldest first. */
+    @Query("select o.id from Order o where o.status = OrderStatus.PLACED and o.createdAt < :time order by o.createdAt")
+    List<UUID> findStillPlaced(Instant time, Limit limit);
 
     @Override
     @EntityGraph(attributePaths = "items")

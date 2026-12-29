@@ -9,7 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
-/** Cleans up after a gateway that never answered: its order is cancelled, so it must not keep any money. */
+/** Makes the gateway cancel the payments of cancelled orders, so nobody pays for an order they do not get. */
 @Service
 public class VoidService {
 

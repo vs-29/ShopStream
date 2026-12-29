@@ -1,5 +1,6 @@
 package com.shopstream.payment.payments.application;
 
+import com.shopstream.events.OrderCancelled;
 import com.shopstream.events.PaymentCompleted;
 import com.shopstream.events.PaymentFailed;
 import com.shopstream.events.StockReserved;
@@ -48,6 +49,12 @@ public class PaymentService {
              return;
          }
 
+        // We were down, or the event was slow. The Order service cancels this order itself, so nobody needs an answer.
+        if (order.payBefore() != null && clock.instant().isAfter(order.payBefore())) {
+            log.warn("Order {} had to be paid before {}, so we do not charge it", order.orderId(), order.payBefore());
+            return;
+        }
+
         // b) This key is new every time, so after a crash the gateway would charge again. Replace UUID.randomUUID().
         UUID paymentKey = order.orderId();
 
@@ -64,6 +71,29 @@ public class PaymentService {
             log.warn("No answer from the gateway for order {}: {}", order.orderId(), e.getMessage());
             failed(order, PaymentStatus.VOIDING, null, PaymentFailed.Reason.GATEWAY_UNAVAILABLE);
         }
+    }
+
+    /**
+     * The order is cancelled, so we must not keep or take any money for it. VOIDING makes VoidJob cancel the payment
+     * at the gateway, which gives the money back if it was taken.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void orderCancelled(OrderCancelled order) {
+        Payment payment = payments.findByOrderId(order.orderId()).orElse(null);
+        if (payment != null) {
+            if (payment.getStatus() == PaymentStatus.CAPTURED) {
+                log.warn("Order {} was cancelled after it was paid, giving the money back", order.orderId());
+                payment.startVoiding();
+            }
+            return; // in every other status there is no money, or VoidJob is already busy with it
+        }
+        if (!OrderCancelled.TIMEOUT.equals(order.reason())) {
+            return; // the stock was refused, so we were never asked to charge
+        }
+        // We know of no payment, but we may have crashed right after the gateway took the money. Or we may be
+        // charging right now. This row settles both: order_id is unique, so a payment that is still busy cannot be
+        // saved any more. Kafka brings its event again, and then pay() finds this row and stops.
+        payments.save(new Payment(order.orderId(), order.totalAmount(), PaymentStatus.VOIDING, null, clock.instant()));
     }
 
     private void completed(StockReserved order, ChargeResult answer) {

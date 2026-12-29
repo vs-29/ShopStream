@@ -17,6 +17,7 @@ The project focuses on what goes wrong in a system like this: two customers want
 - **Orders:** placing an order is safe to repeat, so a double tap creates one order.
 - **Stock reservation:** an order gets all of its items or none, and stock is never oversold.
 - **Payment:** a simulated gateway that can decline, answer slowly or be down.
+- **Time limit:** an order that is not paid within 2 minutes is cancelled, its stock goes back, and so does any money that was taken.
 - **Finding a rider:** every order is offered to the rider who has been free the longest. They have 15 seconds to accept, then the next rider is asked.
 - **Delivery:** the rider picks up the packed order, and can finish only with the 4-digit code that the customer sees.
 - **Live orders page:** customers watch their own orders change, and admins see everyone's newest orders.
@@ -91,6 +92,13 @@ sequenceDiagram
             O->>K: OrderCancelled
             K->>I: OrderCancelled
             Note over I: puts the stock back
+        else No answer within 2 minutes
+            O-->>C: live update: CANCELLED
+            O->>K: OrderCancelled
+            K->>I: OrderCancelled
+            Note over I: puts the stock back
+            K->>P: OrderCancelled
+            Note over P: gives back any money it took
         end
     end
 ```
@@ -133,7 +141,8 @@ Only the Order service changes an order's status. The Delivery service reports w
 
 | Topic | Events | Read by |
 | --- | --- | --- |
-| `order.events` | `OrderPlaced`, `OrderCancelled` | Inventory |
+| `order.events` | `OrderPlaced` | Inventory |
+| | `OrderCancelled` | Inventory, Payment |
 | | `OrderConfirmed`, `OrderPacked` | Delivery |
 | `inventory.events` | `StockReserved`, `StockRejected` | Order, Payment |
 | `payment.events` | `PaymentCompleted`, `PaymentFailed` | Order |
@@ -193,6 +202,21 @@ The order id is the Kafka message key, so all events about one order on a topic 
 - A circuit breaker stops calling when at least half of the recent calls failed, and tests the gateway again after 30 seconds.
 - No answer does not mean no charge. The order is cancelled, the payment is marked `VOIDING`, and a job keeps asking the gateway to cancel it until that works.
 
+### No order waits forever: a 2-minute limit
+
+If the Payment service is down, nobody answers. So a job in the Order service looks every 5 seconds for orders that are still `PLACED` after 2 minutes, and cancels them. The time counts from the order's `created_at` in the database, so a restart does not reset it. The hard part is an answer that arrives late:
+
+| Late case | What happens |
+| --- | --- |
+| Payment comes back after the limit | Every order carries a `payBefore` time, so Payment does not charge it |
+| The money was already taken | Payment hears `OrderCancelled` and gives it back |
+| The cancel arrives during a charge | Both write a row with the same unique `order_id`, so only one is saved. Either way, the money goes back |
+| Payment crashed right after a charge | It has no record of the charge, so it asks the gateway to cancel the order's payment key anyway |
+| "Paid" and the time limit meet | The order's version number lets only one of them change the order |
+| Inventory comes back after the limit | It reads `OrderPlaced` and then `OrderCancelled`, in that order, so the stock is reserved and put back |
+
+**The cost:** if the Order service itself is down for longer than 2 minutes, a paid order can be cancelled and refunded. To make that rare, the job waits a minute after a start, so waiting payments are read first.
+
 ### Cache only what is safe to be stale
 
 Redis holds only the category list, for 10 minutes. Prices and stock always come from PostgreSQL, because an old price or stock count would mislead a customer. If Redis is down, the service reads from the database instead.
@@ -221,9 +245,9 @@ Four digits are easy to guess if you may try often, and a hash alone does not ch
 
 | Failure | What happens |
 | --- | --- |
-| Kafka is down | Orders are accepted, and events wait in the outbox |
+| Kafka is down | Orders are accepted, and events wait in the outbox. After 2 minutes the orders are cancelled |
 | Redis is down | Categories come from PostgreSQL |
-| A service is down | Its events wait in Kafka until it is back |
+| A service is down | Its events wait in Kafka until it is back. An order that is not paid within 2 minutes is cancelled |
 | A message keeps failing | It is tried four times, then moved to a dead-letter topic (`*.DLT`) |
 | The gateway is down or too slow | The order is cancelled, the stock goes back, and any charge is cancelled later |
 | The live connection drops | The page reconnects and catches up |
@@ -308,7 +332,7 @@ These ports are open when you run the services yourself. In the Docker version, 
 ./mvnw verify
 ```
 
-The tests start real PostgreSQL and Kafka containers with Testcontainers, so Docker must be running. They cover the hard cases: 100 orders for the last 10 items, the same tap ten times at once, a rider who accepts just as the offer runs out, repeated events, a gateway that answers too late, and stock that is put back exactly once.
+The tests start real PostgreSQL and Kafka containers with Testcontainers, so Docker must be running. They cover the hard cases: 100 orders for the last 10 items, the same tap ten times at once, a rider who accepts just as the offer runs out, repeated events, a gateway that answers too late, a cancel in the middle of a charge, and stock that is put back exactly once.
 
 GitHub Actions runs the tests on every pull request and checks that all images build. On `main`, it also publishes the images to GitHub's container registry.
 
@@ -323,7 +347,7 @@ GitHub Actions runs the tests on every pull request and checks that all images b
 
 ## Known limits
 
-- An order whose stock or payment answer never comes stays `PLACED`. There is no timeout yet.
+- The simulated gateway keeps its payments in memory, so after a restart of the Payment service it no longer knows what it charged.
 - Each copy of the Order and Delivery services only updates the browsers connected to it, so live updates need one copy for now.
 - A rider who closes the page without going offline stays in the queue, so an order can lose 15 seconds on them.
 - A rider cannot be swapped after being assigned, and wrong PIN tries at the rider's login are not limited.

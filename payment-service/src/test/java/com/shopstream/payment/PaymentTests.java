@@ -2,11 +2,13 @@ package com.shopstream.payment;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockingDetails;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -16,6 +18,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.shopstream.events.EventEnvelope;
+import com.shopstream.events.OrderCancelled;
 import com.shopstream.events.PaymentCompleted;
 import com.shopstream.events.PaymentFailed;
 import com.shopstream.events.StockReserved;
@@ -23,6 +26,7 @@ import com.shopstream.payment.gateway.GatewayException;
 import com.shopstream.payment.gateway.PaymentGateway.ChargeResult;
 import com.shopstream.payment.gateway.SimulatedGateway;
 import com.shopstream.payment.messaging.InventoryEventsListener;
+import com.shopstream.payment.messaging.OrderEventsListener;
 import com.shopstream.payment.messaging.OutboxEvent;
 import com.shopstream.payment.messaging.OutboxRepository;
 import com.shopstream.payment.payments.application.VoidService;
@@ -39,6 +43,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -64,6 +69,9 @@ class PaymentTests {
 
     @Autowired
     InventoryEventsListener listener;
+
+    @Autowired
+    OrderEventsListener orderListener;
 
     @Autowired
     VoidService voids;
@@ -220,6 +228,92 @@ class PaymentTests {
         assertEquals(PaymentStatus.CAPTURED, statusOf(orderId));
     }
 
+    // ---- the 2-minute rule: the order is cancelled, so the customer must not pay ----
+
+    @Test
+    void anOrderThatIsTooLateIsNotCharged() {
+        listener.onEvent(stockReserved(orderId, Instant.now().minusSeconds(1)));
+
+        verify(gateway, never()).charge(any(), anyLong());
+        assertEquals(0, eventsAbout(orderId));
+
+        // then Order's cancel arrives. We still ask the gateway to cancel, in case we once crashed while charging.
+        orderListener.onEvent(orderCancelled(orderId, OrderCancelled.TIMEOUT));
+        voids.cancelUnclearPayments();
+        assertEquals(PaymentStatus.VOIDED, statusOf(orderId));
+    }
+
+    @Test
+    void ifTheCancelArrivesFirstTheOrderIsNotCharged() {
+        orderListener.onEvent(orderCancelled(orderId, OrderCancelled.TIMEOUT));
+        listener.onEvent(stockReserved(orderId, null)); // an old event, without a time limit
+
+        verify(gateway, never()).charge(any(), anyLong());
+        assertEquals(0, eventsAbout(orderId));
+    }
+
+    @Test
+    void moneyThatWasAlreadyTakenIsGivenBackOnce() {
+        when(gateway.charge(any(), anyLong())).thenReturn(APPROVED);
+        listener.onEvent(stockReserved(orderId));
+
+        orderListener.onEvent(orderCancelled(orderId, OrderCancelled.TIMEOUT));
+        assertEquals(PaymentStatus.VOIDING, statusOf(orderId));
+        voids.cancelUnclearPayments();
+        orderListener.onEvent(orderCancelled(orderId, OrderCancelled.TIMEOUT)); // a second cancel changes nothing
+        voids.cancelUnclearPayments();
+
+        assertEquals(PaymentStatus.VOIDED, statusOf(orderId));
+        verify(gateway, times(1)).cancel(orderId);
+    }
+
+    @Test
+    void moneyTakenJustBeforeACrashIsGivenBackToo() {
+        when(gateway.charge(any(), anyLong())).thenReturn(APPROVED);
+        assertThrows(IllegalStateException.class, () -> transaction.executeWithoutResult(t -> {
+            listener.onEvent(stockReserved(orderId));
+            throw new IllegalStateException("crash"); // the gateway has the money, and we know nothing about it
+        }));
+
+        listener.onEvent(stockReserved(orderId, Instant.now().minusSeconds(1))); // we are back, but too late
+        orderListener.onEvent(orderCancelled(orderId, OrderCancelled.TIMEOUT));
+        voids.cancelUnclearPayments();
+
+        verify(gateway).cancel(orderId);
+        assertEquals(PaymentStatus.VOIDED, statusOf(orderId));
+    }
+
+    /** The hardest moment: the cancel arrives while the gateway is taking the money. */
+    @Test
+    void aCancelInTheMiddleOfAChargeWins() {
+        String cancel = orderCancelled(orderId, OrderCancelled.TIMEOUT);
+        when(gateway.charge(any(), anyLong())).thenAnswer(call -> {
+            orderListener.onEvent(cancel);
+            return APPROVED;
+        });
+        String message = stockReserved(orderId);
+
+        assertThrows(DataIntegrityViolationException.class, () -> listener.onEvent(message));
+        listener.onEvent(message); // Kafka brings the event again
+
+        voids.cancelUnclearPayments();
+        verify(gateway).cancel(orderId);
+        assertEquals(PaymentStatus.VOIDED, statusOf(orderId));
+        assertEquals(0, eventsAbout(orderId)); // nobody hears "paid"
+    }
+
+    @Test
+    void aCancelWithoutMoneyLeavesNothingToGiveBack() {
+        when(gateway.charge(any(), anyLong())).thenReturn(new ChargeResult(false, "REF-2"));
+        listener.onEvent(stockReserved(orderId));
+        orderListener.onEvent(orderCancelled(orderId, "PAYMENT_FAILED"));
+        assertEquals(PaymentStatus.FAILED, statusOf(orderId));
+
+        UUID outOfStock = UUID.randomUUID();
+        orderListener.onEvent(orderCancelled(outOfStock, "OUT_OF_STOCK"));
+        assertTrue(payments.findByOrderId(outOfStock).isEmpty());
+    }
+
     // ---- helpers ----
 
     private List<UUID> keysSentToTheGateway() {
@@ -229,9 +323,22 @@ class PaymentTests {
                 .toList();
     }
 
+    private String orderCancelled(UUID order, String reason) {
+        return json.writeValueAsString(new EventEnvelope<>(UUID.randomUUID(), OrderCancelled.TYPE, 1, Instant.now(),
+                "test", order, new OrderCancelled(order, reason, "PLACED", TOTAL)));
+    }
+
+    private long eventsAbout(UUID order) {
+        return outbox.findAll().stream().filter(e -> e.getAggregateId().equals(order)).count();
+    }
+
     private String stockReserved(UUID order) {
+        return stockReserved(order, Instant.now().plusSeconds(120));
+    }
+
+    private String stockReserved(UUID order, Instant payBefore) {
         return json.writeValueAsString(new EventEnvelope<>(UUID.randomUUID(), StockReserved.TYPE, 1, Instant.now(),
-                "test", order, new StockReserved(order, UUID.randomUUID(), TOTAL)));
+                "test", order, new StockReserved(order, UUID.randomUUID(), TOTAL, payBefore)));
     }
 
     private PaymentStatus statusOf(UUID order) {
