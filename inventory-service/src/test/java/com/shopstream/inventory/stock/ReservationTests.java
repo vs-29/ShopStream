@@ -55,6 +55,7 @@ class ReservationTests {
 
     static final long STORE = 1L;
     static final long PRICE = 3000;
+    static final Instant PAY_BEFORE = Instant.parse("2026-12-29T10:02:00Z");
 
     @Container
     @ServiceConnection
@@ -272,6 +273,20 @@ class ReservationTests {
         assertEquals(100, left(milk));
     }
 
+    /** Inventory was down for more than 2 minutes, so both events waited in Kafka and arrive right after each other. */
+    @Test
+    void anOrderThatTimedOutBeforeWeSawItLeavesNoStockReserved() {
+        UUID milk = product(10);
+        UUID orderId = UUID.randomUUID();
+
+        listener.onEvent(orderPlaced(orderId, line(milk, 2)));
+        listener.onEvent(orderCancelled(orderId, OrderCancelled.TIMEOUT));
+
+        assertEquals(10, left(milk));
+        // Payment may still hear "reserved", so that event must carry the time limit
+        assertEquals(PAY_BEFORE, json.treeToValue(answer(orderId).payload(), StockReserved.class).payBefore());
+    }
+
     // ---- helpers ----
 
     /** After our handler has read the stock, and before we save, another transaction takes 1. */
@@ -317,14 +332,14 @@ class ReservationTests {
 
     private String orderPlaced(UUID orderId, OrderPlaced.Line... lines) {
         long total = Arrays.stream(lines).mapToLong(l -> l.qty() * l.unitPrice()).sum();
-        var order = new OrderPlaced(orderId, UUID.randomUUID(), STORE, List.of(lines), total);
+        var order = new OrderPlaced(orderId, UUID.randomUUID(), STORE, List.of(lines), total, PAY_BEFORE);
         return json.writeValueAsString(new EventEnvelope<>(UUID.randomUUID(), OrderPlaced.TYPE, 1,
                 Instant.now(), "test", orderId, order));
     }
 
     private String orderCancelled(UUID orderId, String reason) {
         return json.writeValueAsString(new EventEnvelope<>(UUID.randomUUID(), OrderCancelled.TYPE, 1,
-                Instant.now(), "test", orderId, new OrderCancelled(orderId, reason, "PLACED")));
+                Instant.now(), "test", orderId, new OrderCancelled(orderId, reason, "PLACED", 6000L)));
     }
 
     private List<EventEnvelope<JsonNode>> answers(UUID orderId) {

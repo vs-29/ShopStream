@@ -96,7 +96,7 @@ class InventoryEventsListenerTests {
     void aReservedOrderWaitsForPayment() {
         Order order = newOrder();
         listener.onEvent(envelope(order, StockReserved.TYPE,
-                new StockReserved(order.getId(), UUID.randomUUID(), order.getTotal())));
+                new StockReserved(order.getId(), UUID.randomUUID(), order.getTotal(), Instant.now().plusSeconds(120))));
 
         assertEquals(OrderStatus.PLACED, read(order).getStatus());
         assertNull(read(order).getCancelReason());

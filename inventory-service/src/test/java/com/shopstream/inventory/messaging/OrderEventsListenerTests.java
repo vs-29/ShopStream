@@ -127,7 +127,8 @@ class OrderEventsListenerTests {
 
     private String orderPlaced(UUID orderId) {
         var order = new OrderPlaced(orderId, UUID.randomUUID(), 1L,
-                List.of(new OrderPlaced.Line(UUID.randomUUID(), 2, 3000)), 6000);
+                List.of(new OrderPlaced.Line(UUID.randomUUID(), 2, 3000)), 6000,
+                Instant.now().plusSeconds(120));
         return json.writeValueAsString(new EventEnvelope<>(UUID.randomUUID(), OrderPlaced.TYPE, 1,
                 Instant.now(), "test", orderId, order));
     }

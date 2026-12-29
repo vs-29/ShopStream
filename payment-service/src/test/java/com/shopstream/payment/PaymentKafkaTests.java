@@ -51,7 +51,7 @@ class PaymentKafkaTests {
         UUID orderId = UUID.randomUUID();
         sender.send(Topics.INVENTORY_EVENTS, orderId.toString(), json.writeValueAsString(
                 new EventEnvelope<>(UUID.randomUUID(), StockReserved.TYPE, 1, Instant.now(), "test", orderId,
-                        new StockReserved(orderId, UUID.randomUUID(), 6000)))).join();
+                        new StockReserved(orderId, UUID.randomUUID(), 6000, Instant.now().plusSeconds(120))))).join();
 
         assertTrue(paymentCompletedArrives(orderId));
     }

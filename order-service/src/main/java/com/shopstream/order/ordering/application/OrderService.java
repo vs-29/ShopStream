@@ -22,11 +22,14 @@ import com.shopstream.order.user.domain.User;
 import com.shopstream.order.user.infrastructure.UserRepository;
 import java.security.SecureRandom;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Limit;
 import org.springframework.http.HttpStatus;
@@ -54,10 +57,12 @@ public class OrderService {
     private final OutboxWriter outbox;
     private final ApplicationEventPublisher events;
     private final Clock clock;
+    private final Duration timeLimit;
 
     public OrderService(OrderRepository orders, UserRepository users, IdempotencyKeyRepository keys,
                         RequestHasher hasher, PasswordEncoder hashes, OutboxWriter outbox,
-                        ApplicationEventPublisher events, Clock clock) {
+                        ApplicationEventPublisher events, Clock clock,
+                        @Value("${shopstream.orders.time-limit}") Duration timeLimit) {
         this.orders = orders;
         this.users = users;
         this.keys = keys;
@@ -66,6 +71,7 @@ public class OrderService {
         this.outbox = outbox;
         this.events = events;
         this.clock = clock;
+        this.timeLimit = timeLimit;
     }
 
     @Transactional
@@ -117,7 +123,13 @@ public class OrderService {
         List<OrderPlaced.Line> lines = order.getItems().stream()
                 .map(i -> new OrderPlaced.Line(i.getProductId(), i.getQuantity(), i.getUnitPrice()))
                 .toList();
-        return new OrderPlaced(order.getId(), order.getCustomerId(), order.getStoreId(), lines, order.getTotal());
+        return new OrderPlaced(order.getId(), order.getCustomerId(), order.getStoreId(), lines, order.getTotal(),
+                payBefore(order));
+    }
+
+    /** The last moment the order may still be paid. After that, cancelIfTooLate ends it. */
+    private Instant payBefore(Order order) {
+        return order.getCreatedAt().plus(timeLimit);
     }
 
     /** Inventory could not reserve the stock, so the order ends here. Nothing was taken and nothing was paid. */
@@ -136,6 +148,7 @@ public class OrderService {
     public void paymentCompleted(PaymentCompleted event) {
         Order order = orders.findById(event.orderId()).orElseThrow();
         if (order.getStatus() != OrderStatus.PLACED) {
+            // Usually the time limit was faster. Payment hears OrderCancelled too, and gives the money back.
             log.warn("Order {} is already {}, but payment {} arrived", order.getId(), order.getStatus(),
                     event.paymentId());
             return;
@@ -229,13 +242,36 @@ public class OrderService {
         cancel(order, CancelReason.PAYMENT_FAILED, null);
     }
 
-    /** Cancels the order and tells the other services, in one transaction. Inventory then puts the stock back. */
+    /** The orders that waited longer than the time limit, at most 100 at once. */
+    @Transactional(readOnly = true)
+    public List<UUID> findTooLate() {
+        return orders.findStillPlaced(clock.instant().minus(timeLimit), Limit.of(100));
+    }
+
+    /**
+     * Cancels one order that waited too long. The payment can arrive in the same moment. Then both want to change
+     * the order, and its version number lets only the first one save.
+     */
+    @Transactional
+    public void cancelIfTooLate(UUID orderId) {
+        Order order = orders.findById(orderId).orElseThrow();
+        if (order.getStatus() != OrderStatus.PLACED || !clock.instant().isAfter(payBefore(order))) {
+            return; // an answer came after we made the list
+        }
+        log.warn("Order {} was not paid within {} seconds, cancelling it", orderId, timeLimit.toSeconds());
+        cancel(order, CancelReason.TIMEOUT, null);
+    }
+
+    /**
+     * Cancels the order and tells the other services, in one transaction. Inventory then puts the stock back,
+     * and Payment gives the money back if it took any.
+     */
     private void cancel(Order order, CancelReason reason, UUID productId) {
         String previousStatus = order.getStatus().name();
         order.cancel(reason, productId);
         events.publishEvent(new OrderChanged(order));
         outbox.add(OrderCancelled.TYPE, order.getId(),
-                new OrderCancelled(order.getId(), reason.name(), previousStatus));
+                new OrderCancelled(order.getId(), reason.name(), previousStatus, order.getTotal()));
     }
 
     @Transactional(readOnly = true)

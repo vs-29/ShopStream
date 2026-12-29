@@ -19,6 +19,8 @@ function cancelReason(order: Order): string {
       return `Not enough stock${item ? ` of ${item}` : ''}. You were not charged.`;
     case 'PRICE_CHANGED':
       return `The price${item ? ` of ${item}` : ''} changed after you ordered. You were not charged. Please order again at the new price.`;
+    case 'TIMEOUT':
+      return 'We could not take the payment in time, so we cancelled the order. If any money was taken, you get it back.';
     default:
       return 'The payment did not go through. The items are back on the shelf.';
   }

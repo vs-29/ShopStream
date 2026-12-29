@@ -45,6 +45,11 @@ public class Payment {
         this.createdAt = createdAt;
     }
 
+    /** The order is cancelled. From now on VoidJob asks the gateway to give the money back, until that works. */
+    public void startVoiding() {
+        this.status = PaymentStatus.VOIDING;
+    }
+
     /** The gateway confirmed that this payment is cancelled. */
     public void markVoided() {
         this.status = PaymentStatus.VOIDED;

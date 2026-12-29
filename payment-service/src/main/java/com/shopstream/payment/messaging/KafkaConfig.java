@@ -31,6 +31,17 @@ public class KafkaConfig {
         return TopicBuilder.name(Topics.INVENTORY_EVENTS_DLT).partitions(Topics.PARTITIONS).replicas(1).build();
     }
 
+    // and the same for the Order service
+    @Bean
+    NewTopic orderEvents() {
+        return TopicBuilder.name(Topics.ORDER_EVENTS).partitions(Topics.PARTITIONS).replicas(1).build();
+    }
+
+    @Bean
+    NewTopic orderEventsDeadLetters() {
+        return TopicBuilder.name(Topics.ORDER_EVENTS_DLT).partitions(Topics.PARTITIONS).replicas(1).build();
+    }
+
     // our own topic: PaymentCompleted and PaymentFailed
     @Bean
     NewTopic paymentEvents() {

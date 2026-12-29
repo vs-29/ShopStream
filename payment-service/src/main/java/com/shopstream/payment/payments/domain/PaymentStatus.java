@@ -5,7 +5,7 @@ public enum PaymentStatus {
     CAPTURED,
     /** The gateway said no. Nothing was taken. */
     FAILED,
-    /** We never got an answer, so we must still tell the gateway to cancel. */
+    /** The order is cancelled, and the gateway has or may have the money. We must still tell it to cancel. */
     VOIDING,
     /** The gateway confirmed the cancel. If it had taken money, it gave it back. */
     VOIDED

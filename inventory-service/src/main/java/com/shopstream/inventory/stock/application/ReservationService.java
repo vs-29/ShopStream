@@ -80,7 +80,7 @@ public class ReservationService {
         StockReservation reservation = reservations.save(
                 new StockReservation(order.orderId(), order.storeId(), lines, clock.instant()));
         outbox.add(StockReserved.TYPE, order.orderId(),
-                new StockReserved(order.orderId(), reservation.getId(), order.totalAmount()));
+                new StockReserved(order.orderId(), reservation.getId(), order.totalAmount(), order.payBefore()));
     }
 
     /** The order was cancelled: put its items back on the shelf, exactly once. */
