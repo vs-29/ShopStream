@@ -1,9 +1,13 @@
 package com.shopstream.inventory.catalogue;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.shopstream.inventory.catalogue.application.ProductService;
+import com.shopstream.inventory.catalogue.domain.Product;
+import com.shopstream.inventory.stock.application.StockService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -27,6 +31,24 @@ class ProductControllerTests {
 
     @Autowired
     MockMvc mockMvc;
+
+    @Autowired
+    ProductService productService;
+
+    @Autowired
+    StockService stockService;
+
+    @Test
+    void theListSaysHowManyAreInStock() throws Exception {
+        Product tea = productService.add("LIST-1", "Listed Tea", 4L, "100 g", 9000, null);
+        productService.add("LIST-2", "Listed Water", 4L, "1 l", 2000, null); // never had any stock
+        stockService.adjust(1L, tea.getId(), 7, "delivery");
+
+        mockMvc.perform(get("/api/products").param("search", "Listed"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].availableQty").value(7))
+                .andExpect(jsonPath("$.items[1].availableQty").value(0));
+    }
 
     @Test
     @WithMockUser(roles = "ADMIN") // only admins may add products

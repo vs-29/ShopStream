@@ -69,6 +69,17 @@ class InventoryEventsListenerTests {
     }
 
     @Test
+    void aRejectionRemembersWhichProductWasTheProblem() {
+        Order order = newOrder();
+        UUID milk = order.getItems().getFirst().getProductId();
+
+        listener.onEvent(envelope(order, StockRejected.TYPE,
+                new StockRejected(order.getId(), StockRejected.Reason.OUT_OF_STOCK, milk, 2, 0, 3000L)));
+
+        assertEquals(milk, read(order).getCancelledProductId());
+    }
+
+    @Test
     void theSameRejectionTwiceChangesNothingMore() {
         Order order = newOrder();
         String message = rejected(order, StockRejected.Reason.PRICE_CHANGED);

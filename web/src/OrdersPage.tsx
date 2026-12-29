@@ -7,6 +7,7 @@ import { merge, type Order } from './orders';
 import { OrderCard } from './OrderCard';
 import { PlaceOrder } from './PlaceOrder';
 import { RidersPanel, useRiders } from './RidersPanel';
+import { StorePanel } from './StorePanel';
 
 type Props = { login: Login; onLogOut: () => void; onLoggedOut: () => void };
 
@@ -48,10 +49,12 @@ export function OrdersPage({ login, onLogOut, onLoggedOut }: Props) {
         {login.role === 'CUSTOMER' && (
           <PlaceOrder
             token={login.token}
+            orderStatuses={orders.map((order) => order.status).join()}
             onPlaced={show}
             onLoggedOut={onLoggedOut}
           />
         )}
+        {isAdmin && <StorePanel token={login.token} onLoggedOut={onLoggedOut} />}
         {isAdmin && <RidersPanel token={login.token} riders={riders} onLoggedOut={onLoggedOut} />}
         <section>
           <h2>{isAdmin ? 'Newest orders' : 'My orders'}</h2>

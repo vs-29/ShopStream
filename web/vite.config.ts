@@ -27,6 +27,8 @@ export default defineConfig({
       '/api/auth': orderService,
       '/api/orders': orderService,
       '/api/products': inventoryService,
+      '/api/categories': inventoryService,
+      '/api/stock': inventoryService,
       '/api/rider': deliveryService, // also /api/riders
       '/api/deliveries': deliveryService,
     },

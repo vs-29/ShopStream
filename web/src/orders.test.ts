@@ -7,6 +7,7 @@ const order = (id: string, orderNumber: number, version: number, status: Order['
   version,
   status,
   cancelReason: null,
+  cancelledProductId: null,
   deliveryAddress: 'MG Road, Pune',
   riderName: null,
   riderPhone: null,
