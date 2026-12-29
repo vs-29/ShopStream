@@ -107,10 +107,11 @@ const MAIN_STORE = 1; // the one store that Inventory creates
 
 export const readCategories = () => call<Category[]>('/api/categories');
 
-export const addStock = (token: string, productId: string, amount: number) =>
+/** A negative amount takes stock away. Inventory refuses to go below zero. */
+export const changeStock = (token: string, productId: string, amount: number) =>
   call<unknown>('/api/stock/adjust', {
     token,
-    body: { storeId: MAIN_STORE, productId, amount, reason: 'Added on the admin page' },
+    body: { storeId: MAIN_STORE, productId, amount, reason: amount > 0 ? 'Added on the admin page' : 'Reduced on the admin page' },
   });
 
 /**

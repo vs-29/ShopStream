@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.web.server.ResponseStatusException;
 
 @RestControllerAdvice
 public class ApiErrorHandler {
@@ -23,6 +24,12 @@ public class ApiErrorHandler {
                 HttpStatus.BAD_REQUEST, "Some fields are not valid");
         problem.setProperty("errors", errors);
         return problem;
+    }
+
+    /** The errors we throw ourselves, such as "Not enough stock". Without this, the page gets the number but no reason. */
+    @ExceptionHandler(ResponseStatusException.class)
+    public ProblemDetail refused(ResponseStatusException ex) {
+        return ProblemDetail.forStatusAndDetail(ex.getStatusCode(), ex.getReason());
     }
 
     @ExceptionHandler(DataIntegrityViolationException.class)

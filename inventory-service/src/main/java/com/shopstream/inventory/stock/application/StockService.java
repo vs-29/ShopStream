@@ -34,7 +34,8 @@ public class StockService {
                 .orElseGet(() -> new StoreStock(storeId, productId));
 
         if (stock.getAvailableQty() + amount < 0) {
-            throw new ResponseStatusException(HttpStatus.CONFLICT, "Not enough stock");
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "Not enough stock: only " + stock.getAvailableQty() + " left");
         }
 
         stock.change(amount);
