@@ -2,6 +2,7 @@ package com.shopstream.delivery;
 
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -34,6 +35,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
@@ -49,6 +51,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Testcontainers
 class DeliveryTests {
 
+    static final String OTP = "4821";
     static final AtomicLong nextNumber = new AtomicLong(9000000000L);
 
     @Container
@@ -75,6 +78,9 @@ class DeliveryTests {
 
     @Autowired
     TransactionTemplate transaction;
+
+    @Autowired
+    PasswordEncoder hashes;
 
     @Autowired
     JsonMapper json;
@@ -133,7 +139,7 @@ class DeliveryTests {
         tap(order, "picked-up", rider).andExpect(status().isOk())
                 .andExpect(jsonPath("$.delivery.status").value("PICKED_UP"))
                 .andExpect(jsonPath("$.delivery.customerPhone").value("9876543210"));
-        tap(order, "delivered", rider).andExpect(status().isOk())
+        deliver(order, rider, OTP).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("AVAILABLE")) // free for the next order
                 .andExpect(jsonPath("$.delivery").value(nullValue())); // and the customer is out of sight
 
@@ -169,6 +175,51 @@ class DeliveryTests {
         UUID order = confirmedOrder();
         assign(order, onlineRider(), admin()).andExpect(status().isOk());
         assign(order, onlineRider(), admin()).andExpect(status().isConflict());
+    }
+
+    // ---- the delivery code ----
+
+    @Test
+    void aWrongCodeDoesNotDeliverButTheRightOneDoes() throws Exception {
+        UUID order = confirmedOrder();
+        UUID rider = riderAtTheDoor(order);
+
+        tap(order, "delivered", rider).andExpect(status().isBadRequest()); // no code at all
+        deliver(order, rider, "12").andExpect(status().isBadRequest());
+        deliver(order, rider, "0000").andExpect(status().isUnprocessableContent())
+                .andExpect(jsonPath("$.detail").value("Wrong code. Tries left: 4"));
+        assertEquals(List.of("RiderAssigned", "DeliveryPickedUp"), eventsAbout(order));
+
+        deliver(order, rider, OTP).andExpect(status().isOk());
+        assertNull(deliveryTable.findByOrderId(order).orElseThrow().getOtpHash());
+    }
+
+    @Test
+    void fiveWrongCodesLockTheHandoverUntilAnAdminUnlocksIt() throws Exception {
+        UUID order = confirmedOrder();
+        UUID rider = riderAtTheDoor(order);
+        for (int i = 0; i < 5; i++) {
+            deliver(order, rider, "0000").andExpect(status().isUnprocessableContent());
+        }
+
+        deliver(order, rider, OTP).andExpect(status().isConflict()); // even the right code is too late now
+        mockMvc.perform(get("/api/rider/me").with(rider(rider)))
+                .andExpect(jsonPath("$.delivery.otpLocked").value(true));
+        mockMvc.perform(get("/api/riders").with(admin()))
+                .andExpect(jsonPath("$[?(@.id == '" + rider + "')].lockedOrderId").value(order.toString()));
+
+        send("/api/deliveries/" + order + "/unlock", rider(rider), "").andExpect(status().isForbidden());
+        send("/api/deliveries/" + order + "/unlock", admin(), "").andExpect(status().isNoContent());
+        send("/api/deliveries/" + order + "/unlock", admin(), "").andExpect(status().isConflict());
+        deliver(order, rider, OTP).andExpect(status().isOk());
+    }
+
+    @Test
+    void anOrderFromBeforeTheCodeExistedNeedsNone() throws Exception {
+        UUID order = UUID.randomUUID();
+        listener.onEvent(confirmed(order, null));
+        UUID rider = riderAtTheDoor(order);
+        tap(order, "delivered", rider).andExpect(status().isOk());
     }
 
     // ---- who may be assigned ----
@@ -214,6 +265,15 @@ class DeliveryTests {
         return id;
     }
 
+    /** Assigned, packed and picked up: only the code is missing. */
+    private UUID riderAtTheDoor(UUID order) throws Exception {
+        UUID rider = onlineRider();
+        assign(order, rider, admin()).andExpect(status().isOk());
+        packed(order);
+        tap(order, "picked-up", rider).andExpect(status().isOk());
+        return rider;
+    }
+
     private UUID confirmedOrder() {
         UUID order = UUID.randomUUID();
         listener.onEvent(confirmed(order));
@@ -221,8 +281,12 @@ class DeliveryTests {
     }
 
     private String confirmed(UUID order) {
+        return confirmed(order, hashes.encode(OTP));
+    }
+
+    private String confirmed(UUID order, String otpHash) {
         return envelope(order, OrderConfirmed.TYPE, new OrderConfirmed(order, nextNumber.incrementAndGet(), 1L,
-                UUID.randomUUID(), "MG Road, Pune", "Asha", "9876543210", 2, 0));
+                UUID.randomUUID(), "MG Road, Pune", "Asha", "9876543210", 2, 0, otpHash));
     }
 
     private void packed(UUID order) {
@@ -248,6 +312,10 @@ class DeliveryTests {
 
     private ResultActions tap(UUID order, String button, UUID rider) throws Exception {
         return send("/api/rider/deliveries/" + order + "/" + button, rider(rider), "");
+    }
+
+    private ResultActions deliver(UUID order, UUID rider, String otp) throws Exception {
+        return send("/api/rider/deliveries/" + order + "/delivered", rider(rider), "{\"otp\":\"" + otp + "\"}");
     }
 
     private ResultActions logIn(String phone, String pin) throws Exception {

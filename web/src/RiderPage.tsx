@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { readRiderState, riderTap, type Login, type RiderState } from './api';
+import { HandOver } from './HandOver';
 import { Header, type LineState } from './Header';
 import { follow } from './live';
 import { rupees } from './orders';
@@ -37,6 +38,7 @@ export function RiderPage({ login, onLogOut, onLoggedOut }: Props) {
 
   const tap = (button: string) => run(() => show(riderTap(login.token, button)));
   const delivery = me?.delivery;
+  const askForCode = delivery?.status === 'PICKED_UP' && delivery.otpNeeded;
 
   return (
     <>
@@ -81,16 +83,26 @@ export function RiderPage({ login, onLogOut, onLoggedOut }: Props) {
             {delivery.status === 'ASSIGNED' && !delivery.readyForPickup && (
               <p>The store is still packing this order. Wait at the pickup counter.</p>
             )}
-            <button
-              type="button"
-              className="big primary"
-              disabled={busy || (delivery.status === 'ASSIGNED' && !delivery.readyForPickup)}
-              onClick={() =>
-                tap(`deliveries/${delivery.orderId}/${delivery.status === 'ASSIGNED' ? 'picked-up' : 'delivered'}`)
-              }
-            >
-              {delivery.status === 'ASSIGNED' ? 'Picked up' : 'Delivered'}
-            </button>
+            {askForCode ? (
+              // the key makes a fresh form, without the old error, when the store locks or unlocks the order
+              <HandOver
+                key={String(delivery.otpLocked)}
+                locked={delivery.otpLocked}
+                onDeliver={(otp) => show(riderTap(login.token, `deliveries/${delivery.orderId}/delivered`, { otp }))}
+                onLoggedOut={onLoggedOut}
+              />
+            ) : (
+              <button
+                type="button"
+                className="big primary"
+                disabled={busy || (delivery.status === 'ASSIGNED' && !delivery.readyForPickup)}
+                onClick={() =>
+                  tap(`deliveries/${delivery.orderId}/${delivery.status === 'ASSIGNED' ? 'picked-up' : 'delivered'}`)
+                }
+              >
+                {delivery.status === 'ASSIGNED' ? 'Picked up' : 'Delivered'}
+              </button>
+            )}
           </section>
         )}
         {error && (

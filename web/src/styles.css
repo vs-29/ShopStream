@@ -284,3 +284,21 @@ button.big {
     transform: scale(1.15);
   }
 }
+
+/* the delivery code: read out loud at the door, so large and with space between the digits */
+.otp {
+  display: grid;
+  justify-items: start;
+  margin-top: 0.75rem;
+}
+
+.otp strong {
+  font-size: 2rem;
+  letter-spacing: 0.3em;
+}
+
+input.code {
+  font-size: 1.5rem;
+  letter-spacing: 0.3em;
+  text-align: center;
+}

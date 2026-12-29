@@ -37,6 +37,9 @@ public class Order {
     private String riderName;
     private String riderPhone;
 
+    // the code the customer tells the rider at the door. Only the customer may see it, see OrderResponse.
+    private String deliveryOtp;
+
     private long total;
     private Instant createdAt;
 
@@ -72,6 +75,15 @@ public class Order {
             throw new IllegalStateException("An order cannot go from " + status + " to " + next);
         }
         this.status = next;
+        if (next == OrderStatus.DELIVERED || next == OrderStatus.CANCELLED) {
+            this.deliveryOtp = null; // it has done its job
+        }
+    }
+
+    /** The order is paid. From now on it has a delivery code. */
+    public void confirm(String deliveryOtp) {
+        moveTo(OrderStatus.CONFIRMED);
+        this.deliveryOtp = deliveryOtp;
     }
 
     public void cancel(CancelReason reason) {
@@ -123,6 +135,10 @@ public class Order {
 
     public String getRiderPhone() {
         return riderPhone;
+    }
+
+    public String getDeliveryOtp() {
+        return deliveryOtp;
     }
 
     public long getTotal() {

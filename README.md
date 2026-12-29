@@ -16,7 +16,7 @@ The project focuses on what goes wrong in a system like this: two customers want
 - **Orders:** placing an order is safe to repeat, so a double tap creates one order.
 - **Stock reservation:** an order gets all of its items or none, and stock is never oversold.
 - **Payment:** a simulated gateway that can decline, answer slowly or be down.
-- **Delivery:** an admin packs the order and picks a free rider. The rider marks it picked up and delivered.
+- **Delivery:** an admin packs the order and picks a free rider. The rider picks it up, and can finish only with the 4-digit code that the customer sees.
 - **Live orders page:** customers watch their own orders change, and admins see everyone's newest orders.
 - **Docker:** one command starts the whole shop.
 
@@ -118,7 +118,8 @@ sequenceDiagram
     R->>D: picked up
     D->>K: DeliveryPickedUp
     K->>O: DeliveryPickedUp
-    R->>D: delivered
+    Note over R: the customer tells the rider the code
+    R->>D: delivered, with the code
     D->>K: DeliveryCompleted
     K->>O: DeliveryCompleted
 ```
@@ -190,6 +191,12 @@ Updates only flow from the server to the browser, so SSE is enough and simpler t
 - The customer id always comes from the token, never from the request body.
 - Secrets come from the environment. Containers run as a non-root user.
 
+### Delivery code: only a hash leaves the Order service
+
+The Order service makes a random 4-digit code when the order is confirmed, and shows it to the customer while the rider is on the way. The Delivery service gets only a BCrypt hash, so it can check a code but cannot read it. The plain code never travels through Kafka, and no admin or rider page shows it.
+
+Four digits are easy to guess if you may try often, and a hash alone does not change that. So after five wrong codes the handover is locked until an admin allows more tries.
+
 ### When something fails
 
 | Failure | What happens |
@@ -235,7 +242,7 @@ To see orders fail, set `GATEWAY_DECLINE_PERCENT=100` or `GATEWAY_DOWN=true` in 
 
 ### For development
 
-This needs Java 21 and Node 22. Start only PostgreSQL, Redis and Kafka, then run each service and the page in its own terminal. Stop the containers' version of the shop first, because both use the same database and Kafka.
+This needs Java 21 and Node 22. Start only PostgreSQL, Redis and Kafka, then run each service and the page in its own terminal. Never run both versions of the shop at once: they share the same database and Kafka, so old code could handle new orders.
 
 ```shell
 docker compose up -d
@@ -273,7 +280,7 @@ The page is then on http://localhost:5173. On Windows, use `.\mvnw.cmd` instead 
 | | `GET /api/rider/stream` (live updates) | Rider |
 | | `POST /api/rider/deliveries/{orderId}/picked-up`, `POST /api/rider/deliveries/{orderId}/delivered` | Rider |
 | | `GET /api/riders`, `POST /api/riders`, `POST /api/riders/{id}/deactivate` | Admin |
-| | `POST /api/deliveries/{orderId}/assign` | Admin |
+| | `POST /api/deliveries/{orderId}/assign`, `POST /api/deliveries/{orderId}/unlock` | Admin |
 
 These ports are open when you run the services yourself. In the Docker version, only the page's port 8080 is open, and it passes on the calls that the page needs. Errors use the Problem Details format (RFC 9457).
 
@@ -300,8 +307,8 @@ GitHub Actions runs the tests on every pull request and checks that all images b
 
 - An order whose stock or payment answer never comes stays `PLACED`. There is no timeout yet.
 - Each copy of the Order and Delivery services only updates the browsers connected to it, so live updates need one copy for now.
-- A rider cannot be swapped after being assigned, and wrong PIN tries are not limited.
-- Kafka runs as a single broker without a volume, which is fine for a laptop but not for production.
+- A rider cannot be swapped after being assigned, and wrong PIN tries at the rider's login are not limited.
+- Kafka runs as a single broker, which is fine for a laptop but not for production.
 - The product list does not show how many are in stock.
 
 ## What is next

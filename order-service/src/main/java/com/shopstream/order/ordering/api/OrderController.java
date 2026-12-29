@@ -2,6 +2,7 @@ package com.shopstream.order.ordering.api;
 
 import com.shopstream.order.ordering.application.NewOrder;
 import com.shopstream.order.ordering.application.OrderService;
+import com.shopstream.order.ordering.domain.Order;
 import jakarta.validation.Valid;
 import java.time.Clock;
 import java.time.Duration;
@@ -43,18 +44,18 @@ public class OrderController {
         if (requestKey.isBlank() || requestKey.length() > 100) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Idempotency-Key must be 1 to 100 characters");
         }
-        return OrderResponse.of(orderService.place(userId(token), requestKey, request));
+        return OrderResponse.forCustomer(orderService.place(userId(token), requestKey, request));
     }
 
     @GetMapping("/api/orders/mine")
     public List<OrderResponse> mine(@AuthenticationPrincipal Jwt token) {
-        return orderService.mine(userId(token)).stream().map(OrderResponse::of).toList();
+        return orderService.mine(userId(token)).stream().map(OrderResponse::forCustomer).toList();
     }
 
     // Only admins get here, see SecurityConfig.
     @GetMapping("/api/orders")
     public List<OrderResponse> newest() {
-        return orderService.newest().stream().map(OrderResponse::of).toList();
+        return orderService.newest().stream().map(OrderResponse::forAdmin).toList();
     }
 
     /** This answer never ends: the line stays open, and every change to an order is one more message on it. */
@@ -66,18 +67,19 @@ public class OrderController {
 
     @GetMapping("/api/orders/{id}")
     public OrderResponse get(@AuthenticationPrincipal Jwt token, @PathVariable UUID id) {
-        return OrderResponse.of(orderService.get(id, userId(token), isAdmin(token)));
+        Order order = orderService.get(id, userId(token), isAdmin(token));
+        return isAdmin(token) ? OrderResponse.forAdmin(order) : OrderResponse.forCustomer(order);
     }
 
     // Only admins get here too: SecurityConfig lets nobody else send a POST to an order.
     @PostMapping("/api/orders/{id}/packing")
     public OrderResponse startPacking(@PathVariable UUID id) {
-        return OrderResponse.of(orderService.startPacking(id));
+        return OrderResponse.forAdmin(orderService.startPacking(id));
     }
 
     @PostMapping("/api/orders/{id}/packed")
     public OrderResponse markPacked(@PathVariable UUID id) {
-        return OrderResponse.of(orderService.markPacked(id));
+        return OrderResponse.forAdmin(orderService.markPacked(id));
     }
 
     private boolean isAdmin(Jwt token) {

@@ -15,6 +15,8 @@ import java.util.UUID;
 @Table(name = "deliveries")
 public class Delivery {
 
+    private static final int MAX_OTP_ATTEMPTS = 5;
+
     @Id
     private UUID id;
 
@@ -37,6 +39,12 @@ public class Delivery {
     // true once the order is packed. Not a status: a rider can be assigned before or after it.
     private boolean readyForPickup;
 
+    // the customer's delivery code, scrambled. Empty for orders from before the code existed.
+    private String otpHash;
+
+    // wrong codes so far
+    private int otpAttempts;
+
     private Instant createdAt;
 
     @Version
@@ -58,6 +66,7 @@ public class Delivery {
         this.customerPhone = order.customerPhone();
         this.itemCount = order.itemCount();
         this.amountToCollect = order.amountToCollect();
+        this.otpHash = order.otpHash();
         this.status = DeliveryStatus.UNASSIGNED;
         this.createdAt = createdAt;
     }
@@ -77,6 +86,36 @@ public class Delivery {
 
     public void markReadyForPickup() {
         this.readyForPickup = true;
+    }
+
+    /** The customer has the bag, so the code is no longer needed. */
+    public void complete() {
+        moveTo(DeliveryStatus.DELIVERED);
+        this.otpHash = null;
+    }
+
+    public void countWrongOtp() {
+        this.otpAttempts++;
+    }
+
+    public void unlockOtp() {
+        this.otpAttempts = 0;
+    }
+
+    public boolean needsOtp() {
+        return otpHash != null;
+    }
+
+    public int otpTriesLeft() {
+        return MAX_OTP_ATTEMPTS - otpAttempts;
+    }
+
+    public boolean isOtpLocked() {
+        return needsOtp() && otpTriesLeft() <= 0;
+    }
+
+    public String getOtpHash() {
+        return otpHash;
     }
 
     public UUID getOrderId() {

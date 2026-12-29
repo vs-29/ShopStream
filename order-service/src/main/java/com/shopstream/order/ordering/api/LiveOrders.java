@@ -64,9 +64,11 @@ public class LiveOrders {
     /** Runs only after the database has saved the change, so the page never shows something that was undone. */
     @TransactionalEventListener
     public void onOrderChanged(OrderChanged change) {
-        OrderResponse order = OrderResponse.of(change.order());
+        OrderResponse forCustomer = OrderResponse.forCustomer(change.order());
+        OrderResponse forAdmin = OrderResponse.forAdmin(change.order());
         for (Viewer viewer : viewers) {
             if (viewer.maySee(change.order())) {
+                OrderResponse order = viewer.admin() ? forAdmin : forCustomer;
                 threads.execute(() -> send(viewer,
                         SseEmitter.event().name("order").data(order, MediaType.APPLICATION_JSON)));
             }

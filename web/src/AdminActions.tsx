@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { assignRider, markPacked, startPacking, type AssignedRider, type Rider } from './api';
+import { assignRider, markPacked, startPacking, unlockDelivery, type AssignedRider, type Rider } from './api';
 import type { Order } from './orders';
 import { useAction } from './useAction';
 
@@ -20,6 +20,7 @@ export function AdminActions({ token, order, hasRider, riders, onChanged, onAssi
 
   const free = riders.filter((rider) => rider.status === 'AVAILABLE');
   const riderId = free.some((rider) => rider.id === chosen) ? chosen : (free[0]?.id ?? '');
+  const locked = riders.some((rider) => rider.lockedOrderId === order.id);
   const needsRider = !hasRider && ['CONFIRMED', 'PACKING', 'PACKED'].includes(order.status);
 
   return (
@@ -69,6 +70,14 @@ export function AdminActions({ token, order, hasRider, riders, onChanged, onAssi
           </>
         )}
       </div>
+      {locked && (
+        <div className="actions admin">
+          <span className="error">The rider typed 5 wrong delivery codes. Call the customer first.</span>
+          <button type="button" disabled={busy} onClick={() => run(() => unlockDelivery(token, order.id))}>
+            Allow 5 more tries
+          </button>
+        </div>
+      )}
       {error && (
         <p className="error" role="alert">
           {error}

@@ -14,6 +14,7 @@ export type Rider = {
   phone: string;
   status: 'OFFLINE' | 'AVAILABLE' | 'ON_DELIVERY';
   active: boolean;
+  lockedOrderId: string | null; // the order this rider cannot hand over after 5 wrong codes
 };
 export type AssignedRider = { orderId: string; riderName: string; riderPhone: string };
 
@@ -31,6 +32,8 @@ export type RiderState = {
     customerPhone: string | null;
     itemCount: number;
     amountToCollect: number;
+    otpNeeded: boolean;
+    otpLocked: boolean;
   } | null;
 };
 
@@ -58,7 +61,7 @@ async function call<T>(path: string, options: Options = {}): Promise<T> {
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
   if (!answer.ok) throw new ApiError(answer.status, await reason(answer));
-  return answer.json();
+  return answer.status === 204 ? (undefined as T) : answer.json(); // 204 means: done, and nothing to read
 }
 
 /** Our services explain errors as Problem Details: { detail, errors: { field: message } }. */
@@ -115,6 +118,10 @@ export async function assignRider(token: string, orderId: string, riderId: strin
   }
 }
 
+/** After 5 wrong delivery codes: gives the rider 5 new tries. */
+export const unlockDelivery = (token: string, orderId: string) =>
+  call<void>(`/api/deliveries/${orderId}/unlock`, { token, method: 'POST' });
+
 // ---- rider ----
 
 export const logInRider = (phone: string, pin: string) => call<Login>('/api/rider/login', { body: { phone, pin } });
@@ -122,5 +129,5 @@ export const logInRider = (phone: string, pin: string) => call<Login>('/api/ride
 export const readRiderState = (token: string) => call<RiderState>('/api/rider/me', { token });
 
 /** The rider's buttons. Each one answers with the rider's new state. */
-export const riderTap = (token: string, button: string) =>
-  call<RiderState>(`/api/rider/${button}`, { token, method: 'POST' });
+export const riderTap = (token: string, button: string, body?: { otp: string }) =>
+  call<RiderState>(`/api/rider/${button}`, { token, method: 'POST', body });

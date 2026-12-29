@@ -3,9 +3,11 @@ package com.shopstream.order.ordering;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.jayway.jsonpath.JsonPath;
+import com.shopstream.events.DeliveryPickedUp;
 import com.shopstream.events.PaymentCompleted;
 import com.shopstream.events.PaymentFailed;
 import com.shopstream.order.ordering.application.OrderService;
@@ -16,6 +18,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -80,6 +83,30 @@ class LiveOrdersTests {
     }
 
     @Test
+    void onlyTheCustomerSeesTheCodeAndOnlyWhileTheRiderIsOnTheWay() throws Exception {
+        String asha = newCustomer();
+        try (Line ashasLine = listen(asha); Line adminsLine = listen(admin())) {
+            UUID order = placeOrder(asha);
+            orders.paymentCompleted(new PaymentCompleted(order, UUID.randomUUID(), 6000));
+            orders.startPacking(order);
+            orders.markPacked(order);
+            assertNull(otp(get("/api/orders/" + order, asha)));
+
+            orders.pickedUp(new DeliveryPickedUp(order, UUID.randomUUID(), Instant.now()));
+            ashasLine.waitFor(order, "OUT_FOR_DELIVERY", 4);
+            adminsLine.waitFor(order, "OUT_FOR_DELIVERY", 4);
+
+            String otp = otp(get("/api/orders/" + order, asha));
+            assertTrue(otp.matches("[0-9]{4}"));
+            assertNull(otp(get("/api/orders/" + order, admin())));
+            String field = "\"deliveryOtp\":\"";
+            assertTrue(ashasLine.heard.stream().anyMatch(m -> m.contains(field + otp)));
+            assertFalse(adminsLine.heard.stream().anyMatch(m -> m.contains(field)));
+            assertFalse(get("/api/orders", admin()).body().contains(field));
+        }
+    }
+
+    @Test
     void theLineNeedsALogin() throws Exception {
         assertEquals(401, get("/api/orders/stream", "not-a-token").statusCode());
     }
@@ -130,6 +157,10 @@ class LiveOrdersTests {
         });
         await().atMost(Duration.ofSeconds(5)).until(() -> line.heard.contains("event:connected"));
         return line;
+    }
+
+    private String otp(HttpResponse<String> order) {
+        return JsonPath.read(order.body(), "$.deliveryOtp");
     }
 
     private UUID placeOrder(String token) throws Exception {

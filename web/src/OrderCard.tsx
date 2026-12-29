@@ -37,6 +37,13 @@ export function OrderCard({ order, rider, children }: Props) {
             Rider: {rider.riderName}, {rider.riderPhone}
           </p>
         )}
+        {order.deliveryOtp && (
+          <div className="otp">
+            <span className="small">Delivery code</span>
+            <strong>{order.deliveryOtp}</strong>
+            <span className="small">Tell it to the rider only when you have your order.</span>
+          </div>
+        )}
         {order.cancelReason && <p className="error">{CANCEL_REASON[order.cancelReason]}</p>}
         {children}
       </div>

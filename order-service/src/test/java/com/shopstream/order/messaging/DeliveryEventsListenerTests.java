@@ -2,7 +2,11 @@ package com.shopstream.order.messaging;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.jayway.jsonpath.JsonPath;
 import com.shopstream.events.DeliveryCompleted;
@@ -27,6 +31,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.web.server.ResponseStatusException;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -65,6 +70,9 @@ class DeliveryEventsListenerTests {
     KafkaTemplate<String, String> sender;
 
     @Autowired
+    PasswordEncoder hashes;
+
+    @Autowired
     JsonMapper json;
 
     @Test
@@ -101,6 +109,27 @@ class DeliveryEventsListenerTests {
         // a second tap on the same button
         assertThrows(ResponseStatusException.class, () -> orders.markPacked(order.getId()));
         assertEquals(1, events(order, OrderPacked.TYPE).size());
+    }
+
+    @Test
+    void deliveryGetsOnlyAHashOfTheCodeAndItIsClearedAfterwards() {
+        Order order = confirmedOrder();
+        String otp = read(order).getDeliveryOtp();
+        assertTrue(otp.matches("[0-9]{4}"));
+
+        String confirmed = events(order, OrderConfirmed.TYPE).getFirst();
+        String hash = JsonPath.read(confirmed, "$.payload.otpHash");
+        assertNotEquals(otp, hash);
+        assertTrue(hashes.matches(otp, hash));
+        assertFalse(confirmed.contains("\"" + otp + "\""));
+
+        orders.startPacking(order.getId());
+        orders.markPacked(order.getId());
+        listener.onEvent(pickedUp(order));
+        assertEquals(otp, read(order).getDeliveryOtp());
+        listener.onEvent(envelope(order, DeliveryCompleted.TYPE,
+                new DeliveryCompleted(order.getId(), RIDER, Instant.now())));
+        assertNull(read(order).getDeliveryOtp());
     }
 
     @Test
