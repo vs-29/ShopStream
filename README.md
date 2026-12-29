@@ -12,6 +12,7 @@ The project focuses on what goes wrong in a system like this: two customers want
 
 - **Accounts:** customers sign up and log in. There are three roles: customer, admin and rider.
 - **Catalogue:** search, filter, sort and page through products. Admins add, edit and hide them.
+- **Cart:** a customer collects several items and places them as one order. Items that are out of stock cannot be added.
 - **Stock:** admins adjust stock and list what is running low.
 - **Orders:** placing an order is safe to repeat, so a double tap creates one order.
 - **Stock reservation:** an order gets all of its items or none, and stock is never oversold.
@@ -224,13 +225,9 @@ Start everything. The first build takes a few minutes:
 docker compose --profile shop up -d --build
 ```
 
-A new shop is empty. This adds one product with 10 in stock:
+A new shop is empty. Open http://localhost:8080, log in with your `ADMIN_EMAIL` and `ADMIN_PASSWORD`, and add the first items under **Store**.
 
-```shell
-docker compose exec postgres psql -U shopstream -d inventory_db -c "WITH p AS (INSERT INTO products (id, sku, name, category_id, unit_size, price) VALUES (gen_random_uuid(), 'MILK-1L', 'Milk', 2, '1 l', 6000) RETURNING id) INSERT INTO store_stock (store_id, product_id, available_qty) SELECT 1, id, 10 FROM p"
-```
-
-Open http://localhost:8080, sign up and place an order. Prices are stored in paise, so 6000 is ₹60.
+Then log out, sign up as a customer, fill the cart and place an order. The API and the database store prices in paise, so 6000 is ₹60.
 
 Stop it and keep the data:
 
@@ -309,7 +306,7 @@ GitHub Actions runs the tests on every pull request and checks that all images b
 - Each copy of the Order and Delivery services only updates the browsers connected to it, so live updates need one copy for now.
 - A rider cannot be swapped after being assigned, and wrong PIN tries at the rider's login are not limited.
 - Kafka runs as a single broker, which is fine for a laptop but not for production.
-- The product list does not show how many are in stock.
+- The product list shows the stock of the moment it was read. If two customers want the last item, one order is still cancelled.
 
 ## What is next
 

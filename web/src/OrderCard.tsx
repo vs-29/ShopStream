@@ -11,11 +11,18 @@ const STATUS: Record<OrderStatus, string> = {
   CANCELLED: 'Cancelled',
 };
 
-const CANCEL_REASON: Record<NonNullable<Order['cancelReason']>, string> = {
-  OUT_OF_STOCK: 'Not enough stock. You were not charged.',
-  PRICE_CHANGED: 'The price changed after you ordered. You were not charged. Please order again at the new price.',
-  PAYMENT_FAILED: 'The payment did not go through. The items are back on the shelf.',
-};
+function cancelReason(order: Order): string {
+  // older orders do not say which item was the problem
+  const item = order.items.find((i) => i.productId === order.cancelledProductId)?.name;
+  switch (order.cancelReason) {
+    case 'OUT_OF_STOCK':
+      return `Not enough stock${item ? ` of ${item}` : ''}. You were not charged.`;
+    case 'PRICE_CHANGED':
+      return `The price${item ? ` of ${item}` : ''} changed after you ordered. You were not charged. Please order again at the new price.`;
+    default:
+      return 'The payment did not go through. The items are back on the shelf.';
+  }
+}
 
 type Props = {
   order: Order;
@@ -44,7 +51,7 @@ export function OrderCard({ order, rider, children }: Props) {
             <span className="small">Tell it to the rider only when you have your order.</span>
           </div>
         )}
-        {order.cancelReason && <p className="error">{CANCEL_REASON[order.cancelReason]}</p>}
+        {order.cancelReason && <p className="error">{cancelReason(order)}</p>}
         {children}
       </div>
       {/* a new key makes React draw the label again, which plays the short highlight */}

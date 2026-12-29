@@ -3,7 +3,11 @@ package com.shopstream.inventory.catalogue.api;
 import com.shopstream.inventory.catalogue.application.ProductService;
 import com.shopstream.inventory.catalogue.domain.Product;
 import com.shopstream.inventory.catalogue.infrastructure.ProductRepository;
+import com.shopstream.inventory.stock.domain.StoreStock;
+import com.shopstream.inventory.stock.infrastructure.StoreStockRepository;
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,11 +29,16 @@ import org.springframework.data.domain.Sort;
 @RestController
 public class ProductController {
 
+    // Release 1 has one store
+    private static final Long MAIN_STORE = 1L;
+
     private final ProductRepository products;
+    private final StoreStockRepository stocks;
     private final ProductService productService;
 
-    public ProductController(ProductRepository products, ProductService productService) {
+    public ProductController(ProductRepository products, StoreStockRepository stocks, ProductService productService) {
         this.products = products;
+        this.stocks = stocks;
         this.productService = productService;
     }
 
@@ -47,14 +56,24 @@ public class ProductController {
             default -> Sort.by("name");
         };
         Page<Product> result = products.search(search, categoryId, minPrice, maxPrice,
-                PageRequest.of(page, 20, order));
-        List<ProductResponse> items = result.getContent().stream()
-                .map(p -> new ProductResponse(p.getId(), p.getName(), p.getUnitSize(), p.getPrice()))
+                // the id decides between equal names or prices, so no product is on two pages or on none
+                PageRequest.of(page, 20, order.and(Sort.by("id"))));
+        // one query for the stock of the whole page, not one per product
+        List<UUID> ids = result.getContent().stream().map(Product::getId).toList();
+        Map<UUID, Integer> stock = stocks.findByStoreIdAndProductIdInOrderByProductId(MAIN_STORE, ids).stream()
+                .collect(Collectors.toMap(StoreStock::getProductId, StoreStock::getAvailableQty));
+        List<ListedProduct> items = result.getContent().stream()
+                .map(p -> new ListedProduct(p.getId(), p.getName(), p.getUnitSize(), p.getPrice(),
+                        stock.getOrDefault(p.getId(), 0))) // never stocked means none
                 .toList();
         return new ProductPage(items, page, result.getTotalPages(), result.getTotalElements());
     }
 
-    public record ProductPage(List<ProductResponse> items, int page, int totalPages, long totalItems) {
+    public record ProductPage(List<ListedProduct> items, int page, int totalPages, long totalItems) {
+    }
+
+    /** availableQty is the stock of this moment. Only the reservation decides for sure, see ReservationService. */
+    public record ListedProduct(UUID id, String name, String unitSize, long price, int availableQty) {
     }
 
     @PostMapping("/api/products")

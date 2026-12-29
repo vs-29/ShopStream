@@ -129,7 +129,7 @@ public class OrderService {
             return;
         }
         log.info("Stock rejected for order {}: {} for product {}", order.getId(), event.reason(), event.productId());
-        cancel(order, CancelReason.valueOf(event.reason().name()));
+        cancel(order, CancelReason.valueOf(event.reason().name()), event.productId());
     }
 
     @Transactional
@@ -226,13 +226,13 @@ public class OrderService {
             return;
         }
         log.info("Payment failed for order {}: {}", order.getId(), event.reason());
-        cancel(order, CancelReason.PAYMENT_FAILED);
+        cancel(order, CancelReason.PAYMENT_FAILED, null);
     }
 
     /** Cancels the order and tells the other services, in one transaction. Inventory then puts the stock back. */
-    private void cancel(Order order, CancelReason reason) {
+    private void cancel(Order order, CancelReason reason, UUID productId) {
         String previousStatus = order.getStatus().name();
-        order.cancel(reason);
+        order.cancel(reason, productId);
         events.publishEvent(new OrderChanged(order));
         outbox.add(OrderCancelled.TYPE, order.getId(),
                 new OrderCancelled(order.getId(), reason.name(), previousStatus));

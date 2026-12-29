@@ -32,6 +32,9 @@ public class Order {
     @Enumerated(EnumType.STRING)
     private CancelReason cancelReason;
 
+    // the item that was out of stock or changed its price; empty when the payment was the problem
+    private UUID cancelledProductId;
+
     // empty until an admin assigns a rider. A field and not a status: it can happen before or after packing.
     private UUID riderId;
     private String riderName;
@@ -86,9 +89,11 @@ public class Order {
         this.deliveryOtp = deliveryOtp;
     }
 
-    public void cancel(CancelReason reason) {
+    /** productId is the item that caused it, or null when no single item did. */
+    public void cancel(CancelReason reason, UUID productId) {
         moveTo(OrderStatus.CANCELLED);
         this.cancelReason = reason;
+        this.cancelledProductId = productId;
     }
 
     public void setRider(UUID id, String name, String phone) {
@@ -123,6 +128,10 @@ public class Order {
 
     public CancelReason getCancelReason() {
         return cancelReason;
+    }
+
+    public UUID getCancelledProductId() {
+        return cancelledProductId;
     }
 
     public UUID getRiderId() {

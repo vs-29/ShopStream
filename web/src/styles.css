@@ -81,14 +81,6 @@ form {
   gap: 0.9rem;
 }
 
-.place {
-  grid-template-columns: 1fr 7rem;
-}
-
-.wide {
-  grid-column: 1 / -1;
-}
-
 label {
   display: grid;
   gap: 0.25rem;
@@ -221,7 +213,8 @@ button:disabled {
   width: auto;
 }
 
-.riders {
+.riders,
+.rows {
   display: grid;
   gap: 0.5rem;
   margin: 0 0 1rem;
@@ -229,18 +222,21 @@ button:disabled {
   list-style: none;
 }
 
-.riders li {
+.riders li,
+.rows li {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem 0.75rem;
 }
 
-.riders li > span:first-child {
+.riders li > span:first-child,
+.rows li > span:first-child {
   flex: 1 1 10rem;
 }
 
-.new-rider {
+.new-rider,
+.new-item {
   grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
   align-items: end;
 }
@@ -301,4 +297,58 @@ input.code {
   font-size: 1.5rem;
   letter-spacing: 0.3em;
   text-align: center;
+}
+
+/* the cart, and the admin's store */
+/* many products scroll in their own box, so the cart and the orders stay close */
+/* the same width in every row, so the columns line up */
+.rows .left {
+  min-width: 4rem;
+  text-align: right;
+}
+
+.rows .left + button {
+  min-width: 8.5rem;
+}
+
+.rows li.sold-out {
+  color: var(--muted);
+  background: var(--page);
+  border-radius: 7px;
+}
+
+.rows.long {
+  max-height: 22rem;
+  padding: 4px;
+  overflow-y: auto;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.limit {
+  display: block;
+}
+
+.add-stock {
+  grid-template-columns: 7rem auto;
+  gap: 0.5rem;
+}
+
+.form-title {
+  margin: 1.5rem 0 0.75rem;
+}
+
+.new-item + p {
+  margin-top: 0.75rem;
+}
+
+.note {
+  padding: 0.75rem 1rem;
+  color: var(--wait);
+  background: var(--wait-soft);
+  border-radius: 7px;
 }
