@@ -113,6 +113,18 @@ class OrderApiTests {
     }
 
     @Test
+    void onlyAnAdminCanPackAndOnlyAConfirmedOrder() throws Exception {
+        String admin = token(send("/api/auth/login", null, null, login("admin@test.com", "admin-password")));
+        String customer = newCustomer();
+        String id = orderId(send("/api/orders", customer, "key-1", order(1)));
+
+        send("/api/orders/" + id + "/packing", customer, null, "").andExpect(status().isForbidden());
+        // it is not paid yet, so it cannot skip to PACKING
+        send("/api/orders/" + id + "/packing", admin, null, "").andExpect(status().isConflict());
+        send("/api/orders/" + UUID.randomUUID() + "/packing", admin, null, "").andExpect(status().isNotFound());
+    }
+
+    @Test
     void twoCustomersMayUseTheSameKey() throws Exception {
         String first = orderId(send("/api/orders", newCustomer(), "same-key", order(2)));
         String second = orderId(send("/api/orders", newCustomer(), "same-key", order(2)));

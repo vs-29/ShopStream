@@ -142,7 +142,7 @@ button:disabled {
 
 .tabs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: 1fr 1fr 1fr;
   gap: 0.5rem;
   margin-bottom: 1rem;
 }
@@ -196,14 +196,81 @@ button:disabled {
 
 .line.connecting,
 .line.dropped,
-.status.PLACED {
+.status.PLACED,
+.status.ON_DELIVERY {
   color: var(--wait);
   background: var(--wait-soft);
+}
+
+.status.OFFLINE {
+  color: var(--muted);
+  background: var(--page);
 }
 
 .status.CANCELLED {
   color: var(--bad);
   background: var(--bad-soft);
+}
+
+.actions.admin {
+  align-items: center;
+  margin-top: 0.6rem;
+}
+
+.actions.admin select {
+  width: auto;
+}
+
+.riders {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+
+.riders li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.riders li > span:first-child {
+  flex: 1 1 10rem;
+}
+
+.new-rider {
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  align-items: end;
+}
+
+main.rider {
+  max-width: 28rem;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.4rem 1rem;
+  margin: 0 0 1rem;
+}
+
+dt {
+  color: var(--muted);
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+button.big {
+  width: 100%;
+  min-height: 3.6rem;
+  margin-top: 1rem;
+  font-size: 1.15rem;
+  font-weight: 600;
 }
 
 @media (prefers-reduced-motion: no-preference) {
