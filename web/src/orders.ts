@@ -14,7 +14,7 @@ export type Order = {
   cancelReason: 'OUT_OF_STOCK' | 'PRICE_CHANGED' | 'PAYMENT_FAILED' | null;
   cancelledProductId: string | null; // the item that was out of stock or changed its price
   deliveryAddress: string;
-  riderName: string | null; // empty until an admin assigns a rider
+  riderName: string | null; // empty until a rider accepts
   riderPhone: string | null;
   deliveryOtp: string | null; // only for the customer, and only while the rider is on the way
   items: { productId: string; name: string; quantity: number; unitPrice: number }[];

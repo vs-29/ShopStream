@@ -3,8 +3,8 @@ package com.shopstream.delivery;
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.shopstream.delivery.deliveries.application.DeliveryService;
 import com.shopstream.delivery.deliveries.infrastructure.DeliveryRepository;
+import com.shopstream.delivery.offers.application.OfferService;
 import com.shopstream.delivery.riders.application.RiderService;
 import com.shopstream.events.EventEnvelope;
 import com.shopstream.events.OrderConfirmed;
@@ -29,9 +29,12 @@ import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.json.JsonMapper;
 
-/** The whole service with everything switched on: OrderConfirmed goes in, RiderAssigned comes out. */
+/**
+ * The whole service with everything switched on: OrderConfirmed goes in, a rider is asked and accepts,
+ * and RiderAssigned comes out.
+ */
 @SpringBootTest(properties = {"spring.kafka.admin.auto-create=true", "spring.kafka.listener.auto-startup=true",
-        "shopstream.outbox.jobs=true"})
+        "shopstream.outbox.jobs=true", "shopstream.offers.jobs=true"})
 @Testcontainers
 @DirtiesContext // stops the timers after this test, before its database goes away
 class DeliveryKafkaTests {
@@ -54,13 +57,13 @@ class DeliveryKafkaTests {
     RiderService riders;
 
     @Autowired
-    DeliveryService deliveries;
+    OfferService offers;
 
     @Autowired
     DeliveryRepository table;
 
     @Test
-    void aConfirmedOrderCanGetARiderAndOrderHearsAboutIt() {
+    void aConfirmedOrderFindsARiderByItselfAndOrderHearsAboutIt() {
         UUID orderId = UUID.randomUUID();
         sender.send(Topics.ORDER_EVENTS, orderId.toString(), json.writeValueAsString(
                 new EventEnvelope<>(UUID.randomUUID(), OrderConfirmed.TYPE, 1, Instant.now(), "test", orderId,
@@ -70,7 +73,8 @@ class DeliveryKafkaTests {
 
         UUID rider = riders.create("Ravi", "9000000001", "1234").getId();
         riders.setOnline(rider, true);
-        deliveries.assign(orderId, rider);
+        await().atMost(Duration.ofSeconds(10)).until(() -> offers.openOfferOf(rider).isPresent());
+        offers.accept(offers.openOfferOf(rider).orElseThrow().id(), rider);
 
         assertTrue(riderAssignedArrives(orderId));
     }

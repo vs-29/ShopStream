@@ -9,6 +9,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -57,13 +58,15 @@ public class RiderController {
 
     /**
      * Never contains the PIN, not even the scrambled one.
+     * freeSince is the rider's place in the queue: the oldest is asked first. Empty when the rider is not free.
      * lockedOrderId is the order this rider cannot hand over after 5 wrong codes. Usually empty.
      */
     public record RiderResponse(UUID id, String name, String phone, RiderStatus status, boolean active,
-                                UUID lockedOrderId) {
+                                Instant freeSince, UUID lockedOrderId) {
 
         static RiderResponse of(Rider r, UUID lockedOrderId) {
-            return new RiderResponse(r.getId(), r.getName(), r.getPhone(), r.getStatus(), r.isActive(), lockedOrderId);
+            return new RiderResponse(r.getId(), r.getName(), r.getPhone(), r.getStatus(), r.isActive(),
+                    r.getFreeSince(), lockedOrderId);
         }
     }
 }

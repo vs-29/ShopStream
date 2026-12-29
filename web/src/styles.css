@@ -352,3 +352,10 @@ input.code {
   background: var(--wait-soft);
   border-radius: 7px;
 }
+
+/* the offer on the rider's page: how much of the 15 seconds is left */
+.countdown {
+  width: 100%;
+  height: 0.6rem;
+  accent-color: var(--accent);
+}

@@ -1,27 +1,26 @@
 import { useState } from 'react';
-import { assignRider, markPacked, startPacking, unlockDelivery, type AssignedRider, type Rider } from './api';
+import { assignRider, markPacked, startPacking, unlockDelivery, type AssignedRider, type Rider, type WaitingOrder } from './api';
 import type { Order } from './orders';
 import { useAction } from './useAction';
 
 type Props = {
   token: string;
   order: Order;
-  hasRider: boolean;
+  waiting?: WaitingOrder; // only while the order has no rider
   riders: Rider[];
   onChanged: (order: Order) => void;
   onAssigned: (rider: AssignedRider) => void;
   onLoggedOut: () => void;
 };
 
-/** What an admin can do with one order: pack it, and choose a rider. In any order. */
-export function AdminActions({ token, order, hasRider, riders, onChanged, onAssigned, onLoggedOut }: Props) {
+/** What an admin can do with one order: pack it. Riders are found automatically, the admin only helps if all say no. */
+export function AdminActions({ token, order, waiting, riders, onChanged, onAssigned, onLoggedOut }: Props) {
   const { busy, error, run } = useAction(onLoggedOut);
   const [chosen, setChosen] = useState('');
 
   const free = riders.filter((rider) => rider.status === 'AVAILABLE');
   const riderId = free.some((rider) => rider.id === chosen) ? chosen : (free[0]?.id ?? '');
   const locked = riders.some((rider) => rider.lockedOrderId === order.id);
-  const needsRider = !hasRider && ['CONFIRMED', 'PACKING', 'PACKED'].includes(order.status);
 
   return (
     <>
@@ -46,8 +45,17 @@ export function AdminActions({ token, order, hasRider, riders, onChanged, onAssi
             Mark packed
           </button>
         )}
-        {needsRider && free.length === 0 && <span className="small">No rider is free right now</span>}
-        {needsRider && free.length > 0 && (
+        {waiting?.askedRider && <span className="small">Asking {waiting.askedRider}…</span>}
+        {waiting && !waiting.askedRider && !waiting.nobodyAccepted && (
+          <span className="small">Waiting for a free rider…</span>
+        )}
+        {waiting?.nobodyAccepted && (
+          <span className="small">
+            No rider has accepted yet.{' '}
+            {free.length > 0 ? 'We ask again after a minute, or choose one:' : 'Nobody is free right now.'}
+          </span>
+        )}
+        {waiting?.nobodyAccepted && free.length > 0 && (
           <>
             <select
               aria-label={`Rider for order ${order.orderNumber}`}

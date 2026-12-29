@@ -65,7 +65,11 @@ export function OrdersPage({ login, onLogOut, onLoggedOut }: Props) {
                 <AdminActions
                   token={login.token}
                   order={order}
-                  hasRider={Boolean(order.riderName ?? justAssigned[order.id])}
+                  waiting={
+                    order.riderName || justAssigned[order.id]
+                      ? undefined
+                      : riders.waiting.find((w) => w.orderId === order.id)
+                  }
                   riders={riders.list}
                   onChanged={show}
                   onAssigned={(rider) => setJustAssigned((all) => ({ ...all, [rider.orderId]: rider }))}

@@ -16,8 +16,11 @@ export type Rider = {
   phone: string;
   status: 'OFFLINE' | 'AVAILABLE' | 'ON_DELIVERY';
   active: boolean;
+  freeSince: string | null; // the place in the queue: the oldest is asked first
   lockedOrderId: string | null; // the order this rider cannot hand over after 5 wrong codes
 };
+/** An order without a rider. askedRider is being asked right now. */
+export type WaitingOrder = { orderId: string; askedRider: string | null; nobodyAccepted: boolean };
 export type AssignedRider = { orderId: string; riderName: string; riderPhone: string };
 
 /** What a rider sees: their own status, and the one order they are busy with. */
@@ -37,6 +40,16 @@ export type RiderState = {
     otpNeeded: boolean;
     otpLocked: boolean;
   } | null;
+  offer: Offer | null;
+};
+
+/** "Do you want this order?" The rider has millisLeft to answer. */
+export type Offer = {
+  id: string;
+  orderNumber: number;
+  itemCount: number;
+  dropAddress: string;
+  millisLeft: number;
 };
 
 /** The service answered, but with an error. status is the HTTP number, such as 401. */
@@ -145,17 +158,11 @@ export const createRider = (token: string, name: string, phone: string, pin: str
 export const deactivateRider = (token: string, riderId: string) =>
   call<Rider>(`/api/riders/${riderId}/deactivate`, { token, method: 'POST' });
 
-/** Right after an order is confirmed, Delivery may not have heard about it yet (404). So try once more a bit later. */
-export async function assignRider(token: string, orderId: string, riderId: string) {
-  const assign = () => call<AssignedRider>(`/api/deliveries/${orderId}/assign`, { token, body: { riderId } });
-  try {
-    return await assign();
-  } catch (e) {
-    if (!(e instanceof ApiError && e.status === 404)) throw e;
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-    return assign();
-  }
-}
+export const readWaitingOrders = (token: string) => call<WaitingOrder[]>('/api/deliveries/waiting', { token });
+
+/** By hand, for an order that no rider accepts. */
+export const assignRider = (token: string, orderId: string, riderId: string) =>
+  call<AssignedRider>(`/api/deliveries/${orderId}/assign`, { token, body: { riderId } });
 
 /** After 5 wrong delivery codes: gives the rider 5 new tries. */
 export const unlockDelivery = (token: string, orderId: string) =>

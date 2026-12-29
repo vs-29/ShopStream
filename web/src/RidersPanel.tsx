@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { createRider, deactivateRider, readRiders, type Rider } from './api';
+import { createRider, deactivateRider, readRiders, readWaitingOrders, type Rider, type WaitingOrder } from './api';
 import { follow } from './live';
 import { useAction } from './useAction';
 
@@ -9,20 +9,20 @@ const STATUS: Record<Rider['status'], string> = {
   ON_DELIVERY: 'On a delivery',
 };
 
-type Riders = { list: Rider[]; connected: boolean };
+type Riders = { list: Rider[]; waiting: WaitingOrder[]; connected: boolean };
 
-/** The riders, always up to date. token is null for a customer, who may not see them. */
+/** The riders and the orders that still need one, always up to date. token is null for a customer, who may not see them. */
 export function useRiders(token: string | null): Riders {
-  const [riders, setRiders] = useState<Riders>({ list: [], connected: false });
+  const [riders, setRiders] = useState<Riders>({ list: [], waiting: [], connected: false });
 
   useEffect(() => {
     if (!token) return;
-    // The message only says "something changed". We ask for the list again, and keep only the newest answer.
+    // The message only says "something changed". We ask for both lists again, and keep only the newest answer.
     let newest = 0;
     async function load() {
       const mine = ++newest;
-      const list = await readRiders(token!);
-      if (mine === newest) setRiders({ list, connected: true });
+      const [list, waiting] = await Promise.all([readRiders(token!), readWaitingOrders(token!)]);
+      if (mine === newest) setRiders({ list, waiting, connected: true });
     }
     return follow('/api/rider/stream', token, {
       onConnected: load,
@@ -34,6 +34,9 @@ export function useRiders(token: string | null): Riders {
 
   return riders;
 }
+
+/** "Free since 11:42:05". Whoever has the oldest time is asked first. */
+const freeSince = (time: string) => `Free since ${new Date(time).toLocaleTimeString('en-IN', { hour12: false })}`;
 
 export function RidersPanel({ token, riders, onLoggedOut }: { token: string; riders: Riders; onLoggedOut: () => void }) {
   const { busy, error, run } = useAction(onLoggedOut);
@@ -61,7 +64,13 @@ export function RidersPanel({ token, riders, onLoggedOut }: { token: string; rid
                 {rider.name}, {rider.phone}
               </span>
               <span className={`status ${rider.lockedOrderId ? 'CANCELLED' : rider.status}`}>
-                {rider.lockedOrderId ? 'Needs help' : rider.active ? STATUS[rider.status] : 'Switched off'}
+                {rider.lockedOrderId
+                  ? 'Needs help'
+                  : !rider.active
+                    ? 'Switched off'
+                    : rider.freeSince
+                      ? freeSince(rider.freeSince)
+                      : STATUS[rider.status]}
               </span>
               {rider.active && rider.status !== 'ON_DELIVERY' && (
                 <button
