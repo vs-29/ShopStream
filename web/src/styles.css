@@ -333,8 +333,8 @@ input.code {
   display: block;
 }
 
-.add-stock {
-  grid-template-columns: 7rem auto;
+.change-stock {
+  grid-template-columns: 6rem auto auto;
   gap: 0.5rem;
 }
 
@@ -342,7 +342,7 @@ input.code {
   margin: 1.5rem 0 0.75rem;
 }
 
-.new-item + p {
+.result {
   margin-top: 0.75rem;
 }
 

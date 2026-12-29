@@ -39,6 +39,21 @@ class ProductControllerTests {
     StockService stockService;
 
     @Test
+    @WithMockUser(roles = "ADMIN")
+    void takingAwayMoreThanThereIsSaysHowManyAreLeft() throws Exception {
+        Product rice = productService.add("LESS-1", "Rice", 3L, "1 kg", 8000, null);
+        stockService.adjust(1L, rice.getId(), 3, "delivery");
+
+        mockMvc.perform(post("/api/stock/adjust")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"storeId":1,"productId":"%s","amount":-5,"reason":"damaged"}
+                                """.formatted(rice.getId())))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.detail").value("Not enough stock: only 3 left"));
+    }
+
+    @Test
     void theListSaysHowManyAreInStock() throws Exception {
         Product tea = productService.add("LIST-1", "Listed Tea", 4L, "100 g", 9000, null);
         productService.add("LIST-2", "Listed Water", 4L, "1 l", 2000, null); // never had any stock

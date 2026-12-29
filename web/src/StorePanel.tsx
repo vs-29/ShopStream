@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
-  addStock,
   ApiError,
+  changeStock,
   createProduct,
   readCategories,
   readProducts,
@@ -15,7 +15,7 @@ type Props = { token: string; onLoggedOut: () => void };
 
 const text = (form: HTMLFormElement, name: string) => String(new FormData(form).get(name)).trim();
 
-/** Where an admin fills the store: new products, and more stock for the ones we have. */
+/** Where an admin fills the store: new products, and more or less stock for the ones we have. */
 export function StorePanel({ token, onLoggedOut }: Props) {
   const { busy, error, run } = useAction(onLoggedOut);
   const [products, setProducts] = useState<Product[]>([]);
@@ -47,10 +47,12 @@ export function StorePanel({ token, onLoggedOut }: Props) {
     event.preventDefault();
     const form = event.currentTarget;
     const amount = Number(text(form, 'amount'));
+    // the form has two buttons; the browser tells us which one was pressed
+    const reduce = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'reduce';
     void change(async () => {
-      await addStock(token, product.id, amount);
+      await changeStock(token, product.id, reduce ? -amount : amount);
       form.reset();
-      return `Added ${amount} × ${product.name}.`;
+      return `${reduce ? 'Took away' : 'Added'} ${amount} × ${product.name}.`;
     });
   }
 
@@ -69,7 +71,7 @@ export function StorePanel({ token, onLoggedOut }: Props) {
       form.reset();
       if (amount > 0) {
         try {
-          await addStock(token, product.id, amount);
+          await changeStock(token, product.id, amount);
         } catch (e) {
           if (e instanceof ApiError && e.status === 401) throw e;
           throw new ApiError(0, `${name} is in the store, but its stock was not added. Add the stock in the list.`);
@@ -95,7 +97,7 @@ export function StorePanel({ token, onLoggedOut }: Props) {
                 <span className={`status ${quantity === 0 ? 'CANCELLED' : ''}`}>
                   {quantity === 0 ? 'Out of stock' : `${quantity} in stock`}
                 </span>
-                <form className="add-stock" onSubmit={(e) => submitStock(e, product)}>
+                <form className="change-stock" onSubmit={(e) => submitStock(e, product)}>
                   <input
                     name="amount"
                     type="number"
@@ -103,10 +105,17 @@ export function StorePanel({ token, onLoggedOut }: Props) {
                     min={1}
                     max={10000}
                     placeholder="Amount"
-                    aria-label={`How many ${product.name}, ${product.unitSize} to add`}
+                    aria-label={`How many ${product.name}, ${product.unitSize} to add or take away`}
                   />
                   <button disabled={busy} aria-label={`Add stock of ${product.name}, ${product.unitSize}`}>
-                    Add stock
+                    Add
+                  </button>
+                  <button
+                    value="reduce"
+                    disabled={busy || quantity === 0}
+                    aria-label={`Reduce stock of ${product.name}, ${product.unitSize}`}
+                  >
+                    Reduce
                   </button>
                 </form>
               </li>
@@ -116,6 +125,14 @@ export function StorePanel({ token, onLoggedOut }: Props) {
         <button type="button" disabled={busy} onClick={() => run(load)}>
           Refresh stock
         </button>
+        <div className="result">
+          {done && !error && <p className="small" role="status">{done}</p>}
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+        </div>
 
         <h3 className="form-title">New item</h3>
         <form className="new-item" onSubmit={submitProduct}>
@@ -149,12 +166,6 @@ export function StorePanel({ token, onLoggedOut }: Props) {
             Add item
           </button>
         </form>
-        {done && !error && <p className="small" role="status">{done}</p>}
-        {error && (
-          <p className="error" role="alert">
-            {error}
-          </p>
-        )}
       </div>
     </section>
   );
