@@ -7,20 +7,33 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
-/** What the browser gets to see of an order. version goes up with every change, so the page can spot old news. */
+/**
+ * What the browser gets to see of an order. version goes up with every change, so the page can spot old news.
+ * deliveryOtp is filled only for the customer, and only while the rider is on the way.
+ */
 public record OrderResponse(UUID id, Long orderNumber, OrderStatus status, CancelReason cancelReason,
                             String deliveryAddress, String riderName, String riderPhone,
-                            List<ItemResponse> items, long total, Instant createdAt, Long version) {
+                            String deliveryOtp, List<ItemResponse> items, long total, Instant createdAt, Long version) {
 
     public record ItemResponse(UUID productId, String name, int quantity, long unitPrice) {
     }
 
-    static OrderResponse of(Order o) {
+    /** For the customer who placed this order. */
+    static OrderResponse forCustomer(Order o) {
+        return build(o, o.getStatus() == OrderStatus.OUT_FOR_DELIVERY ? o.getDeliveryOtp() : null);
+    }
+
+    /** For admins: without the delivery code. Only the customer can say it, so the rider really has to meet them. */
+    static OrderResponse forAdmin(Order o) {
+        return build(o, null);
+    }
+
+    private static OrderResponse build(Order o, String deliveryOtp) {
         List<ItemResponse> items = o.getItems().stream()
                 .map(i -> new ItemResponse(i.getProductId(), i.getName(), i.getQuantity(), i.getUnitPrice()))
                 .toList();
         return new OrderResponse(o.getId(), o.getOrderNumber(), o.getStatus(), o.getCancelReason(),
-                o.getDeliveryAddress(), o.getRiderName(), o.getRiderPhone(), items,
-                o.getTotal(), o.getCreatedAt(), o.getVersion());
+                o.getDeliveryAddress(), o.getRiderName(), o.getRiderPhone(), deliveryOtp,
+                items, o.getTotal(), o.getCreatedAt(), o.getVersion());
     }
 }

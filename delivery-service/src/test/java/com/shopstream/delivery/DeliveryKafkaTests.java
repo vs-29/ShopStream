@@ -65,7 +65,7 @@ class DeliveryKafkaTests {
         sender.send(Topics.ORDER_EVENTS, orderId.toString(), json.writeValueAsString(
                 new EventEnvelope<>(UUID.randomUUID(), OrderConfirmed.TYPE, 1, Instant.now(), "test", orderId,
                         new OrderConfirmed(orderId, 1001L, 1L, UUID.randomUUID(), "MG Road, Pune", "Asha",
-                                "9876543210", 2, 0)))).join();
+                                "9876543210", 2, 0, null)))).join();
         await().atMost(Duration.ofSeconds(30)).until(() -> table.existsByOrderId(orderId));
 
         UUID rider = riders.create("Ravi", "9000000001", "1234").getId();

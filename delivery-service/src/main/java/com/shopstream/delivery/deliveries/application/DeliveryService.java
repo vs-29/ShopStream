@@ -15,12 +15,15 @@ import com.shopstream.events.OrderPacked;
 import com.shopstream.events.RiderAssigned;
 import java.time.Clock;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -37,14 +40,16 @@ public class DeliveryService {
 
     private final DeliveryRepository deliveries;
     private final RiderService riders;
+    private final PasswordEncoder hashes;
     private final OutboxWriter outbox;
     private final ApplicationEventPublisher events;
     private final Clock clock;
 
-    public DeliveryService(DeliveryRepository deliveries, RiderService riders, OutboxWriter outbox,
-                           ApplicationEventPublisher events, Clock clock) {
+    public DeliveryService(DeliveryRepository deliveries, RiderService riders, PasswordEncoder hashes,
+                           OutboxWriter outbox, ApplicationEventPublisher events, Clock clock) {
         this.deliveries = deliveries;
         this.riders = riders;
+        this.hashes = hashes;
         this.outbox = outbox;
         this.events = events;
         this.clock = clock;
@@ -99,6 +104,14 @@ public class DeliveryService {
         return deliveries.findFirstByRiderIdAndStatusInOrderByCreatedAt(riderId, IN_PROGRESS);
     }
 
+    /** Rider id to order id, for every rider who typed 5 wrong codes and now needs an admin. */
+    @Transactional(readOnly = true)
+    public Map<UUID, UUID> lockedOrders() {
+        return deliveries.findByStatus(DeliveryStatus.PICKED_UP).stream()
+                .filter(Delivery::isOtpLocked)
+                .collect(Collectors.toMap(Delivery::getRiderId, Delivery::getOrderId));
+    }
+
     @Transactional
     public void pickUp(UUID orderId, UUID riderId) {
         Delivery delivery = findOwn(orderId, riderId);
@@ -112,15 +125,51 @@ public class DeliveryService {
         events.publishEvent(new RiderChanged(riderId));
     }
 
-    @Transactional
-    public void deliver(UUID orderId, UUID riderId) {
+    /**
+     * The rider types the code that the customer tells them at the door.
+     * An exception normally undoes everything in the transaction. Here that would also undo the count of wrong codes,
+     * and a rider could guess forever. noRollbackFor keeps the count.
+     */
+    @Transactional(noRollbackFor = WrongOtpException.class)
+    public void deliver(UUID orderId, UUID riderId, String otp) {
         Delivery delivery = findOwn(orderId, riderId);
         check(delivery, DeliveryStatus.DELIVERED);
+        if (delivery.needsOtp()) {
+            checkOtp(delivery, otp);
+        }
 
-        delivery.moveTo(DeliveryStatus.DELIVERED);
+        delivery.complete();
         riders.get(riderId).setStatus(RiderStatus.AVAILABLE); // free for the next order
         outbox.add(DeliveryCompleted.TYPE, orderId, new DeliveryCompleted(orderId, riderId, clock.instant()));
         events.publishEvent(new RiderChanged(riderId));
+    }
+
+    private void checkOtp(Delivery delivery, String otp) {
+        if (otp == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Ask the customer for the delivery code");
+        }
+        if (delivery.isOtpLocked()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Too many wrong codes. Ask the store to unlock it");
+        }
+        // We cannot turn the hash back into the code. matches() scrambles what the rider typed in the same way,
+        // and looks whether the two results are equal.
+        if (!hashes.matches(otp, delivery.getOtpHash())) {
+            delivery.countWrongOtp();
+            events.publishEvent(new RiderChanged(delivery.getRiderId())); // after the last try, admins see the lock
+            throw new WrongOtpException(delivery.otpTriesLeft());
+        }
+    }
+
+    /** After 5 wrong codes, an admin talks to the rider and the customer, and then gives 5 new tries. */
+    @Transactional
+    public void unlock(UUID orderId) {
+        Delivery delivery = find(orderId);
+        if (!delivery.isOtpLocked()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "This delivery is not locked");
+        }
+        delivery.unlockOtp();
+        events.publishEvent(new RiderChanged(delivery.getRiderId()));
+        log.info("Order {} is unlocked, the rider may try the code again", orderId);
     }
 
     /** Refuses a step that is not allowed with a clear 409, for example a second tap on the same button. */

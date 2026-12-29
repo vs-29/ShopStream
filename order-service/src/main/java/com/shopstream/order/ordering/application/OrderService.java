@@ -20,14 +20,17 @@ import com.shopstream.order.ordering.infrastructure.IdempotencyKeyRepository;
 import com.shopstream.order.ordering.infrastructure.OrderRepository;
 import com.shopstream.order.user.domain.User;
 import com.shopstream.order.user.infrastructure.UserRepository;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Limit;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
@@ -40,20 +43,26 @@ public class OrderService {
     // Release 1 has one store, the one Inventory seeds
     private static final Long MAIN_STORE = 1L;
 
+    // SecureRandom and not Random: nobody can work out the next delivery code from the earlier ones
+    private static final SecureRandom RANDOM = new SecureRandom();
+
     private final OrderRepository orders;
     private final UserRepository users;
     private final IdempotencyKeyRepository keys;
     private final RequestHasher hasher;
+    private final PasswordEncoder hashes;
     private final OutboxWriter outbox;
     private final ApplicationEventPublisher events;
     private final Clock clock;
 
     public OrderService(OrderRepository orders, UserRepository users, IdempotencyKeyRepository keys,
-                        RequestHasher hasher, OutboxWriter outbox, ApplicationEventPublisher events, Clock clock) {
+                        RequestHasher hasher, PasswordEncoder hashes, OutboxWriter outbox,
+                        ApplicationEventPublisher events, Clock clock) {
         this.orders = orders;
         this.users = users;
         this.keys = keys;
         this.hasher = hasher;
+        this.hashes = hashes;
         this.outbox = outbox;
         this.events = events;
         this.clock = clock;
@@ -131,18 +140,24 @@ public class OrderService {
                     event.paymentId());
             return;
         }
-        order.moveTo(OrderStatus.CONFIRMED);
+        order.confirm(newOtp());
         events.publishEvent(new OrderChanged(order));
         outbox.add(OrderConfirmed.TYPE, order.getId(), confirmed(order));
         log.info("Order {} is paid and confirmed", order.getId());
     }
 
-    /** Everything the Delivery service needs, so it never has to ask us. */
+    /** 4 digits, from 0000 to 9999. */
+    private String newOtp() {
+        return String.format(Locale.ROOT, "%04d", RANDOM.nextInt(10_000));
+    }
+
+    /** Everything the Delivery service needs, so it never has to ask us. The code leaves this service only as a hash. */
     private OrderConfirmed confirmed(Order order) {
         User customer = users.findById(order.getCustomerId()).orElseThrow();
         int itemCount = order.getItems().stream().mapToInt(OrderItem::getQuantity).sum();
         return new OrderConfirmed(order.getId(), order.getOrderNumber(), order.getStoreId(), customer.getId(),
-                order.getDeliveryAddress(), customer.getName(), customer.getPhone(), itemCount, 0);
+                order.getDeliveryAddress(), customer.getName(), customer.getPhone(), itemCount, 0,
+                hashes.encode(order.getDeliveryOtp()));
     }
 
     /** An admin starts to collect the items. */

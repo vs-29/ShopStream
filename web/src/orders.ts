@@ -15,6 +15,7 @@ export type Order = {
   deliveryAddress: string;
   riderName: string | null; // empty until an admin assigns a rider
   riderPhone: string | null;
+  deliveryOtp: string | null; // only for the customer, and only while the rider is on the way
   items: { productId: string; name: string; quantity: number; unitPrice: number }[];
   total: number;
   createdAt: string;

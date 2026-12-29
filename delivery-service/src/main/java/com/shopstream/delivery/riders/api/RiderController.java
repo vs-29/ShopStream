@@ -1,5 +1,6 @@
 package com.shopstream.delivery.riders.api;
 
+import com.shopstream.delivery.deliveries.application.DeliveryService;
 import com.shopstream.delivery.riders.application.RiderService;
 import com.shopstream.delivery.riders.domain.Rider;
 import com.shopstream.delivery.riders.domain.RiderStatus;
@@ -9,6 +10,7 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,25 +25,28 @@ import org.springframework.web.bind.annotation.RestController;
 public class RiderController {
 
     private final RiderService riders;
+    private final DeliveryService deliveries;
 
-    public RiderController(RiderService riders) {
+    public RiderController(RiderService riders, DeliveryService deliveries) {
         this.riders = riders;
+        this.deliveries = deliveries;
     }
 
     @PostMapping("/api/riders")
     @ResponseStatus(HttpStatus.CREATED)
     public RiderResponse create(@Valid @RequestBody NewRider request) {
-        return RiderResponse.of(riders.create(request.name(), request.phone(), request.pin()));
+        return RiderResponse.of(riders.create(request.name(), request.phone(), request.pin()), null);
     }
 
     @GetMapping("/api/riders")
     public List<RiderResponse> all() {
-        return riders.all().stream().map(RiderResponse::of).toList();
+        Map<UUID, UUID> locked = deliveries.lockedOrders();
+        return riders.all().stream().map(r -> RiderResponse.of(r, locked.get(r.getId()))).toList();
     }
 
     @PostMapping("/api/riders/{id}/deactivate")
     public RiderResponse deactivate(@PathVariable UUID id) {
-        return RiderResponse.of(riders.deactivate(id));
+        return RiderResponse.of(riders.deactivate(id), null);
     }
 
     public record NewRider(
@@ -50,11 +55,15 @@ public class RiderController {
             @NotNull @Pattern(regexp = "[0-9]{4}", message = "must be 4 digits") String pin) {
     }
 
-    /** Never contains the PIN, not even the scrambled one. */
-    public record RiderResponse(UUID id, String name, String phone, RiderStatus status, boolean active) {
+    /**
+     * Never contains the PIN, not even the scrambled one.
+     * lockedOrderId is the order this rider cannot hand over after 5 wrong codes. Usually empty.
+     */
+    public record RiderResponse(UUID id, String name, String phone, RiderStatus status, boolean active,
+                                UUID lockedOrderId) {
 
-        static RiderResponse of(Rider r) {
-            return new RiderResponse(r.getId(), r.getName(), r.getPhone(), r.getStatus(), r.isActive());
+        static RiderResponse of(Rider r, UUID lockedOrderId) {
+            return new RiderResponse(r.getId(), r.getName(), r.getPhone(), r.getStatus(), r.isActive(), lockedOrderId);
         }
     }
 }

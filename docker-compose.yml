@@ -61,6 +61,11 @@ services:
       KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      # Kafka gives every sender a number, to spot a message that is sent twice. A new, empty Kafka starts counting
+      # at 0 again. Then two services can have the same number, and Kafka drops a real message as a repeat.
+      - kafka-data:/var/lib/kafka/data
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list"]
       interval: 10s
@@ -146,3 +151,4 @@ services:
 
 volumes:
   postgres-data:
+  kafka-data:

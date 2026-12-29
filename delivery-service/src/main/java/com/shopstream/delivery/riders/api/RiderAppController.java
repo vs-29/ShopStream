@@ -8,6 +8,7 @@ import com.shopstream.delivery.riders.domain.Rider;
 import com.shopstream.delivery.riders.domain.RiderStatus;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.UUID;
@@ -68,8 +69,9 @@ public class RiderAppController {
     }
 
     @PostMapping("/api/rider/deliveries/{orderId}/delivered")
-    public Me delivered(@AuthenticationPrincipal Jwt token, @PathVariable UUID orderId) {
-        deliveries.deliver(orderId, riderId(token));
+    public Me delivered(@AuthenticationPrincipal Jwt token, @PathVariable UUID orderId,
+                        @Valid @RequestBody(required = false) HandOver handOver) {
+        deliveries.deliver(orderId, riderId(token), handOver == null ? null : handOver.otp());
         return me(token);
     }
 
@@ -87,18 +89,22 @@ public class RiderAppController {
     public record LogInRequest(@NotBlank String phone, @NotBlank String pin) {
     }
 
+    /** otp is the code the customer told the rider. */
+    public record HandOver(@Pattern(regexp = "[0-9]{4}", message = "must be 4 digits") String otp) {
+    }
+
     /** delivery is empty when the rider has nothing to deliver. */
     public record Me(String name, RiderStatus status, CurrentDelivery delivery) {
     }
 
     public record CurrentDelivery(UUID orderId, Long orderNumber, DeliveryStatus status, boolean readyForPickup,
                                   String dropAddress, String customerName, String customerPhone, int itemCount,
-                                  long amountToCollect) {
+                                  long amountToCollect, boolean otpNeeded, boolean otpLocked) {
 
         static CurrentDelivery of(Delivery d) {
             return new CurrentDelivery(d.getOrderId(), d.getOrderNumber(), d.getStatus(), d.isReadyForPickup(),
                     d.getDropAddress(), d.getCustomerName(), d.getCustomerPhone(), d.getItemCount(),
-                    d.getAmountToCollect());
+                    d.getAmountToCollect(), d.needsOtp(), d.isOtpLocked());
         }
     }
 }

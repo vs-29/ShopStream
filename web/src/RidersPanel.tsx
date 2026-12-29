@@ -60,7 +60,9 @@ export function RidersPanel({ token, riders, onLoggedOut }: { token: string; rid
               <span>
                 {rider.name}, {rider.phone}
               </span>
-              <span className={`status ${rider.status}`}>{rider.active ? STATUS[rider.status] : 'Switched off'}</span>
+              <span className={`status ${rider.lockedOrderId ? 'CANCELLED' : rider.status}`}>
+                {rider.lockedOrderId ? 'Needs help' : rider.active ? STATUS[rider.status] : 'Switched off'}
+              </span>
               {rider.active && rider.status !== 'ON_DELIVERY' && (
                 <button
                   type="button"
